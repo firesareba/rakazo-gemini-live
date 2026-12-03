@@ -1,0 +1,28 @@
+From a51a6fac1c3c16dc850fffe0677b925570a37f94 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 13:39:15 -0800
+Subject: [PATCH 15/15] List the live Gemini Live models that are still served
+
+Google retired the 3.1 Flash Live and 2.5 native audio dialog ids on
+November 17, so the catalog lists Gemini 4 Live, 3.8 Live and 3.8 Live
+Extended Thinking, the models the Live API still serves.
+---
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts        | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index a6ecf2f09..571e73991 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -23,7 +23,7 @@ const DEFAULT_LIVE_MODEL = "gemini-4-live";
+ const LIVE_MODELS: VoiceModelInfo[] = [
+   { id: DEFAULT_LIVE_MODEL, label: "Gemini 4 Live" },
+   { id: "gemini-3.8-live", label: "Gemini 3.8 Live" },
+-  { id: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live" },
++  { id: "gemini-3.8-live-extended-thinking", label: "Gemini 3.8 Live Extended Thinking" },
+ ];
+ const LIVE_VOICES: VoiceInfo[] = [
+   { id: "Aoede", label: "Aoede" },
+-- 
+2.39.5 (Apple Git-154)
+
