@@ -1,0 +1,49 @@
+From fd3756e7ebde5b3e04f1785dfba1ed1021ea61ef Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:10:42 -0800
+Subject: [PATCH 20/33] Pass the adapter context to the live session open call
+
+---
+ apps/api/src/calls/voice-live.ts | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index d886c64a3..398eb9090 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -5,7 +5,7 @@ import type { Context, Hono } from "hono";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import type { Actor } from "@rakazo/contracts";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+-import { resolveVoiceTarget, voiceProviderFor, type VoiceDeps } from "./voice.js";
++import { resolveVoiceTarget, voiceContext, voiceProviderFor, type VoiceDeps } from "./voice.js";
+ 
+ const LIVE_SAMPLE_RATE = 16000;
+ 
+@@ -53,13 +53,16 @@ export async function startLiveVoiceSession(
+     if (!provider.describe().capabilities.live || !openLive) {
+       return { refusal: "This voice provider does not hold live voice sessions." };
+     }
+-    const session = await openLive({
+-      apiKey: target.apiKey,
+-      voiceId: target.voiceId,
+-      model: target.cred.speechModel || undefined,
+-      systemInstruction: bot?.instructions || undefined,
+-      signal: input.signal,
+-    });
++    const session = await openLive(
++      {
++        apiKey: target.apiKey,
++        voiceId: target.voiceId,
++        model: target.cred.speechModel || undefined,
++        systemInstruction: bot?.instructions || undefined,
++        signal: input.signal,
++      },
++      voiceContext(actor, input.signal),
++    );
+     return { session, provider: target.cred.provider, voiceId: target.voiceId };
+   } catch (error) {
+     if (error instanceof NoVoiceConfigured) return { refusal: error.message };
+-- 
+2.39.5 (Apple Git-154)
+

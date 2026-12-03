@@ -1,0 +1,27 @@
+From ee5ac975b4ae6c729918f9d8539820b944f2a177 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:16:43 -0800
+Subject: [PATCH 24/33] Pass the close event to the relay's hang-up handler in
+ tests
+
+---
+ apps/api/src/calls/voice-live.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/api/src/calls/voice-live.test.ts b/apps/api/src/calls/voice-live.test.ts
+index a8b69e857..82fcf2b98 100644
+--- a/apps/api/src/calls/voice-live.test.ts
++++ b/apps/api/src/calls/voice-live.test.ts
+@@ -190,7 +190,7 @@ describe("relay", () => {
+     expect(session.texts).toEqual(["ping"]);
+     expect(session.endTurns).toBe(1);
+     expect(session.interrupts).toBe(1);
+-    actions.onClose?.();
++    actions.onClose?.({} as CloseEvent, ws);
+     expect(session.closed).toBe(1);
+   });
+ });
+\ No newline at end of file
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,118 @@
+From 7a766f8e0e50e084bd45b272213b1fd462a6fe72 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:48:12 -0800
+Subject: [PATCH 31/33] Fix the transcript sink shape and the session close
+ path
+
+---
+ apps/api/src/calls/live-session.test.ts | 13 ++++++++++---
+ apps/api/src/calls/live-session.ts      | 12 +++++++++---
+ apps/api/src/routes/threads.ts          | 11 ++++++++++-
+ 3 files changed, 29 insertions(+), 7 deletions(-)
+
+diff --git a/apps/api/src/calls/live-session.test.ts b/apps/api/src/calls/live-session.test.ts
+index bc9e0408b..3ce0c5df6 100644
+--- a/apps/api/src/calls/live-session.test.ts
++++ b/apps/api/src/calls/live-session.test.ts
+@@ -37,7 +37,7 @@ function stubSession(events: LiveVoiceEvent[]) {
+       }
+     }),
+     emitClosed: undefined as undefined | (() => void),
+-    events: async function* events() {
++    events: async function* run() {
+       for await (const event of events) yield event;
+     },
+   };
+@@ -49,7 +49,7 @@ function scriptedSession() {
+   const session = stubSession([]);
+   const queue: LiveVoiceEvent[] = [];
+   let wake: (() => void) | undefined;
+-  session.events = async function* events() {
++  session.events = async function* run() {
+     while (true) {
+       const next = queue.shift();
+       if (next) {
+@@ -220,13 +220,20 @@ describe("liveTranscriptSink", () => {
+         prisma: {
+           $transaction: async (work: (tx: unknown) => Promise<unknown>) =>
+             work({
+-              thread: { update: vi.fn().mockResolvedValue({ nextMessageSeq: 7, spaceId: "space-1" }) },
++              thread: {
++                update: vi
++                  .fn()
++                  .mockResolvedValue({ nextMessageSeq: 7, nextEventSeq: 7, spaceId: "space-1" }),
++              },
+               message: {
+                 create: vi.fn(async (args: { data: Record<string, unknown> }) => {
+                   created.push(args.data);
+                   return { id: "message-1" };
+                 }),
+               },
++              event: {
++                create: vi.fn(async () => ({ id: "event-1", seq: 9 })),
++              },
+             }),
+         },
+         events: { notify },
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index 521f0f8ec..e5855f7ff 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -39,7 +39,7 @@ export function liveTranscriptSink(
+   callId: string,
+ ): LiveTranscriptSink {
+   let turn = 0;
+-  const persist = (role: "user" | "model", text: string) => async () => {
++  const write = async (role: "user" | "model", text: string) => {
+     turn += 1;
+     const side = role === "user" ? "user" : "model";
+     const clientNonce = `call:${callId}:live-${side}:${turn}`;
+@@ -68,7 +68,10 @@ export function liveTranscriptSink(
+       if (!isUniqueViolation(error)) throw error;
+     }
+   };
+-  return { persistUserTurn: persist("user"), persistModelTurn: persist("model") };
++  return {
++    persistUserTurn: (text) => write("user", text),
++    persistModelTurn: (text) => write("model", text),
++  };
+ }
+ 
+ /** What an attached pipe receives: spoken audio, transcript echoes, and session end. */
+@@ -194,7 +197,10 @@ export function closeLiveForCall(callId: string): void {
+   entry.closed = true;
+   sessions.delete(callId);
+   entry.controller.abort();
+-  bestEffort("closing the live voice session", entry.session.close());
++  void bestEffort(
++    "closing the live voice session",
++    Promise.resolve().then(() => entry.session.close()),
++  );
+ }
+ 
+ /** The call's session, for callers that only need to check it exists. */
+diff --git a/apps/api/src/routes/threads.ts b/apps/api/src/routes/threads.ts
+index 28532a560..499f26997 100644
+--- a/apps/api/src/routes/threads.ts
++++ b/apps/api/src/routes/threads.ts
+@@ -488,7 +488,16 @@ export function threadsRoutes(ctx: RouterContext) {
+         const started = await openLiveForCall(deps, context.actor, {
+           callId: input.callId,
+           botId: target.botId,
+-          sink: liveTranscriptSink(deps, target, input.callId),
++          sink: liveTranscriptSink(
++            deps,
++            {
++              spaceId: context.actor.spaceId,
++              threadId: target.threadId,
++              botId: target.botId,
++              userId: context.actor.userId,
++            },
++            input.callId,
++          ),
+         });
+         return { opening: answered.opening, reason: answered.reason, live: started.ok };
+       }),
+-- 
+2.39.5 (Apple Git-154)
+

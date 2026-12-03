@@ -1,0 +1,108 @@
+From 9f15be1181f947feef07391e497da80265dd3987 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:08:38 -0800
+Subject: [PATCH 19/33] Refuse the live upgrade before the handshake and stub
+ the settings scope in tests
+
+---
+ apps/api/src/calls/voice-live.test.ts |  1 +
+ apps/api/src/calls/voice-live.ts      | 50 ++++++++++++++++++---------
+ 2 files changed, 34 insertions(+), 17 deletions(-)
+
+diff --git a/apps/api/src/calls/voice-live.test.ts b/apps/api/src/calls/voice-live.test.ts
+index 17982732f..9b0cb1c93 100644
+--- a/apps/api/src/calls/voice-live.test.ts
++++ b/apps/api/src/calls/voice-live.test.ts
+@@ -16,6 +16,7 @@ function deps(overrides: { bot?: unknown; preference?: unknown } = {}): VoiceDep
+   return {
+     prisma: {
+       bot: { findFirst: vi.fn().mockResolvedValue(overrides.bot ?? null) },
++      spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
+       userVoicePreference: {
+         findFirst: vi.fn().mockResolvedValue(
+           overrides.preference === undefined
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 04dc0d871..d886c64a3 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -82,7 +82,8 @@ async function botPersona(
+ 
+ /**
+  * Live voice calls: one WebSocket per call, proxied by the server so the provider key never
+- * reaches the browser.
++ * reaches the browser. Refusal before the upgrade is an HTTP response; a session that cannot
++ * start closes the socket with the reason as its close text.
+  */
+ export function mountVoiceLiveRoutes(
+   app: Hono,
+@@ -90,25 +91,40 @@ export function mountVoiceLiveRoutes(
+   authenticate: (c: Context) => Promise<Actor | null>,
+   env: Parameters<typeof isTrustedOrigin>[1],
+ ) {
++  app.use("/api/voice/live", async (c, next) => {
++    if (crossSiteCookieRequest(c.req.raw, env)) {
++      return c.text("Request origin is not allowed.", 403);
++    }
++    const actor = await authenticate(c);
++    if (!actor) return c.text("Unauthorized", 401);
++    c.set(LIVE_ACTOR, actor);
++    return next();
++  });
++
+   app.get(
+     "/api/voice/live",
+-    upgradeWebSocket(async (c) => {
+-      if (crossSiteCookieRequest(c.req.raw, env)) {
+-        return new Response("Request origin is not allowed.", { status: 403 });
+-      }
+-      const actor = await authenticate(c);
+-      if (!actor) return new Response("Unauthorized", { status: 401 });
+-      const started = await startLiveVoiceSession(deps, actor, {
+-        botId: optionalParam(c, "botId"),
+-        voiceId: optionalParam(c, "voiceId"),
+-        signal: c.req.raw.signal,
+-      });
+-      if ("refusal" in started) return new Response(started.refusal, { status: 400 });
+-      return relay(started.session, started.provider, started.voiceId);
+-    }),
++    upgradeWebSocket((c) => liveEvents(c, deps)),
+   );
+ }
+ 
++const LIVE_ACTOR = "liveVoiceActor";
++
++async function liveEvents(c: Context, deps: VoiceDeps) {
++  const actor = c.get(LIVE_ACTOR) as Actor;
++  const started = await startLiveVoiceSession(deps, actor, {
++    botId: optionalParam(c, "botId"),
++    voiceId: optionalParam(c, "voiceId"),
++    signal: c.req.raw.signal,
++  });
++  if ("refusal" in started) {
++    return {
++      onOpen: (_event: unknown, ws: { close: (code?: number, reason?: string) => void }) =>
++        ws.close(4000, started.refusal),
++    };
++  }
++  return relay(started.session, started.provider, started.voiceId);
++}
++
+ function optionalParam(c: Context, name: string): string | undefined {
+   const value = new URL(c.req.raw.url).searchParams.get(name)?.trim();
+   return value ? value.slice(0, 200) : undefined;
+@@ -173,10 +189,10 @@ function parseClientFrame(raw: string): LiveVoiceClientFrame | undefined {
+ }
+ 
+ /** Audio frames travel as raw bytes; everything else as one small JSON frame. */
+-function encodeServerFrame(event: LiveVoiceEvent): string | Uint8Array {
++function encodeServerFrame(event: LiveVoiceEvent): string | Uint8Array<ArrayBuffer> {
+   switch (event.kind) {
+     case "audio":
+-      return event.pcm;
++      return event.pcm as Uint8Array<ArrayBuffer>;
+     case "inputTranscript":
+       return JSON.stringify({ type: "inputTranscript", text: event.text } satisfies
+         LiveVoiceServerFrame);
+-- 
+2.39.5 (Apple Git-154)
+

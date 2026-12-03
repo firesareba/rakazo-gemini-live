@@ -1,0 +1,36 @@
+From c08987c2ed4eb7d38daffd682a2d91216153f988 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:49:31 -0800
+Subject: [PATCH 32/33] Stub the row-security reads in the transcript sink test
+
+---
+ apps/api/src/calls/live-session.test.ts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/apps/api/src/calls/live-session.test.ts b/apps/api/src/calls/live-session.test.ts
+index 3ce0c5df6..a8232d371 100644
+--- a/apps/api/src/calls/live-session.test.ts
++++ b/apps/api/src/calls/live-session.test.ts
+@@ -201,7 +201,7 @@ describe("closeLiveForCall", () => {
+     liveProvider(vi.fn().mockResolvedValue(session));
+     await openLiveForCall(deps(), actor, { callId: "call-7" });
+     closeLiveForCall("call-7");
+-    expect(session.close).toHaveBeenCalledTimes(1);
++    await vi.waitFor(() => expect(session.close).toHaveBeenCalledTimes(1));
+     expect(liveSessionFor("call-7")).toBeUndefined();
+     const fresh = stubSession([]);
+     liveProvider(vi.fn().mockResolvedValue(fresh));
+@@ -220,6 +220,10 @@ describe("liveTranscriptSink", () => {
+         prisma: {
+           $transaction: async (work: (tx: unknown) => Promise<unknown>) =>
+             work({
++              $queryRaw: vi
++                .fn()
++                .mockResolvedValue([{ bypass: null, key: null, login: "test" }]),
++              $executeRaw: vi.fn().mockResolvedValue(1),
+               thread: {
+                 update: vi
+                   .fn()
+-- 
+2.39.5 (Apple Git-154)
+

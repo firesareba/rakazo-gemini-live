@@ -1,0 +1,37 @@
+From 128203deeab9b1e49f0f78f7f54570c199fa669f Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:05:54 -0800
+Subject: [PATCH 18/33] Take the WebSocket factory from the node server and
+ close the frame switch
+
+---
+ apps/api/src/calls/voice-live.ts | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 069182d0a..04dc0d871 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -1,6 +1,6 @@
+ import { NoVoiceConfigured } from "@rakazo/adapters";
+ import type { LiveVoiceEvent, LiveVoiceSession } from "@rakazo/adapter-kit";
+-import { upgradeWebSocket } from "hono/ws";
++import { upgradeWebSocket } from "@hono/node-server";
+ import type { Context, Hono } from "hono";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import type { Actor } from "@rakazo/contracts";
+@@ -190,5 +190,10 @@ function encodeServerFrame(event: LiveVoiceEvent): string | Uint8Array {
+     case "closed":
+       return JSON.stringify({ type: "closed", reason: event.reason } satisfies
+         LiveVoiceServerFrame);
++    default: {
++      const unhandled: never = event;
++      return JSON.stringify({ type: "error", message: String(unhandled) } satisfies
++        LiveVoiceServerFrame);
++    }
+   }
+ }
+\ No newline at end of file
+-- 
+2.39.5 (Apple Git-154)
+

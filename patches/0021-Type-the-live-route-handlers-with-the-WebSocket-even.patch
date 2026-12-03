@@ -1,0 +1,123 @@
+From 12a286174905507becfbcb6bbcb213477b4c5e4d Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:13:00 -0800
+Subject: [PATCH 21/33] Type the live route handlers with the WebSocket event
+ contract
+
+---
+ apps/api/src/calls/voice-live.test.ts |  2 ++
+ apps/api/src/calls/voice-live.ts      | 44 ++++++++++++++++-----------
+ 2 files changed, 29 insertions(+), 17 deletions(-)
+
+diff --git a/apps/api/src/calls/voice-live.test.ts b/apps/api/src/calls/voice-live.test.ts
+index 9b0cb1c93..fee5909ce 100644
+--- a/apps/api/src/calls/voice-live.test.ts
++++ b/apps/api/src/calls/voice-live.test.ts
+@@ -66,6 +66,7 @@ describe("startLiveVoiceSession", () => {
+         voiceId: "voice-1",
+         model: "live-model",
+       }),
++      expect.objectContaining({ userId: "user-1", spaceId: "space-1" }),
+     );
+   });
+ 
+@@ -81,6 +82,7 @@ describe("startLiveVoiceSession", () => {
+         voiceId: "bot-voice",
+         systemInstruction: "Be brief.",
+       }),
++      expect.objectContaining({ userId: "user-1", spaceId: "space-1" }),
+     );
+   });
+ 
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 398eb9090..7fd820067 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -1,7 +1,9 @@
+ import { NoVoiceConfigured } from "@rakazo/adapters";
+ import type { LiveVoiceEvent, LiveVoiceSession } from "@rakazo/adapter-kit";
+ import { upgradeWebSocket } from "@hono/node-server";
++import type { WebSocketLike } from "@hono/node-server";
+ import type { Context, Hono } from "hono";
++import type { WSEvents } from "hono/ws";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import type { Actor } from "@rakazo/contracts";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+@@ -100,31 +102,35 @@ export function mountVoiceLiveRoutes(
+     }
+     const actor = await authenticate(c);
+     if (!actor) return c.text("Unauthorized", 401);
+-    c.set(LIVE_ACTOR, actor);
+     return next();
+   });
+ 
+-  app.get(
+-    "/api/voice/live",
+-    upgradeWebSocket((c) => liveEvents(c, deps)),
+-  );
++  app.get("/api/voice/live", upgradeWebSocket((c) => liveEvents(c, deps, authenticate, env)));
+ }
+ 
+-const LIVE_ACTOR = "liveVoiceActor";
++function refusalEvents(reason: string, code: number): WSEvents<WebSocketLike> {
++  return {
++    onOpen: (_event, ws) => ws.close(code, reason),
++  };
++}
+ 
+-async function liveEvents(c: Context, deps: VoiceDeps) {
+-  const actor = c.get(LIVE_ACTOR) as Actor;
++async function liveEvents(
++  c: Context,
++  deps: VoiceDeps,
++  authenticate: (c: Context) => Promise<Actor | null>,
++  env: Parameters<typeof isTrustedOrigin>[1],
++): Promise<WSEvents<WebSocketLike>> {
++  if (crossSiteCookieRequest(c.req.raw, env)) {
++    return refusalEvents("Request origin is not allowed.", 4003);
++  }
++  const actor = await authenticate(c);
++  if (!actor) return refusalEvents("Unauthorized", 4001);
+   const started = await startLiveVoiceSession(deps, actor, {
+     botId: optionalParam(c, "botId"),
+     voiceId: optionalParam(c, "voiceId"),
+     signal: c.req.raw.signal,
+   });
+-  if ("refusal" in started) {
+-    return {
+-      onOpen: (_event: unknown, ws: { close: (code?: number, reason?: string) => void }) =>
+-        ws.close(4000, started.refusal),
+-    };
+-  }
++  if ("refusal" in started) return refusalEvents(started.refusal, 4000);
+   return relay(started.session, started.provider, started.voiceId);
+ }
+ 
+@@ -134,9 +140,13 @@ function optionalParam(c: Context, name: string): string | undefined {
+ }
+ 
+ /** Maps one WebSocket onto one live session, in both directions. Exported for tests. */
+-export function relay(session: LiveVoiceSession, provider: string, voiceId: string) {
++export function relay(
++  session: LiveVoiceSession,
++  provider: string,
++  voiceId: string,
++): WSEvents<WebSocketLike> {
+   return {
+-    onOpen(_event: unknown, ws: { send: (data: string | Uint8Array) => void }) {
++    onOpen(_event, ws) {
+       ws.send(JSON.stringify({ type: "ready", provider, voiceId } satisfies LiveVoiceServerFrame));
+       void (async () => {
+         try {
+@@ -151,7 +161,7 @@ export function relay(session: LiveVoiceSession, provider: string, voiceId: stri
+         }
+       })();
+     },
+-    onMessage(event: { data?: unknown }, _ws: unknown) {
++    onMessage(event, _ws) {
+       const data = event.data;
+       if (data instanceof Uint8Array) {
+         session.sendAudio({ pcm: data, sampleRate: LIVE_SAMPLE_RATE });
+-- 
+2.39.5 (Apple Git-154)
+

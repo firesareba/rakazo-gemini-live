@@ -1,0 +1,55 @@
+From 5f7c1ac27d7b07d28235563a7e1b0f615943aa6e Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:15:44 -0800
+Subject: [PATCH 23/33] Forward turn completion to the call screen and finish
+ the relay test stubs
+
+---
+ apps/api/src/calls/voice-live.test.ts | 2 ++
+ apps/api/src/calls/voice-live.ts      | 3 +++
+ 2 files changed, 5 insertions(+)
+
+diff --git a/apps/api/src/calls/voice-live.test.ts b/apps/api/src/calls/voice-live.test.ts
+index ea9825a20..a8b69e857 100644
+--- a/apps/api/src/calls/voice-live.test.ts
++++ b/apps/api/src/calls/voice-live.test.ts
+@@ -1,6 +1,7 @@
+ import type { LiveVoiceSession } from "@rakazo/adapter-kit";
+ import * as adapters from "@rakazo/adapters";
+ import type { WSContext } from "hono/ws";
++import type { WebSocketLike } from "@hono/node-server";
+ import type { Actor } from "@rakazo/contracts";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import type { VoiceDeps } from "./voice.js";
+@@ -171,6 +172,7 @@ describe("relay", () => {
+ 
+   it("sends microphone frames at the live rate and closes the session on hang-up", () => {
+     const session = stubSession();
++    const ws = { send: vi.fn(), close: vi.fn() } as unknown as WSContext<WebSocketLike>;
+     const actions = relay(session as unknown as LiveVoiceSession, "gemini-live", "voice-1");
+     actions.onMessage?.({ data: new Uint8Array([1, 2, 3]) } as MessageEvent, ws);
+     expect(session.frames).toHaveLength(1);
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 7fd820067..8bf6295b2 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -23,6 +23,7 @@ export type LiveVoiceServerFrame =
+   | { type: "inputTranscript"; text: string }
+   | { type: "outputTranscript"; text: string }
+   | { type: "interrupted" }
++  | { type: "turnComplete" }
+   | { type: "closing" }
+   | { type: "closed"; reason?: string }
+   | { type: "error"; message: string };
+@@ -214,6 +215,8 @@ function encodeServerFrame(event: LiveVoiceEvent): string | Uint8Array<ArrayBuff
+         LiveVoiceServerFrame);
+     case "interrupted":
+       return JSON.stringify({ type: "interrupted" } satisfies LiveVoiceServerFrame);
++    case "turnComplete":
++      return JSON.stringify({ type: "turnComplete" } satisfies LiveVoiceServerFrame);
+     case "closing":
+       return JSON.stringify({ type: "closing" } satisfies LiveVoiceServerFrame);
+     case "closed":
+-- 
+2.39.5 (Apple Git-154)
+

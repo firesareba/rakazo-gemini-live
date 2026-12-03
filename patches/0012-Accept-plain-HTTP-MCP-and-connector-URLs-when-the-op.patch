@@ -1,7 +1,7 @@
 From 5cfce9bb929cda844318bf4034c25bf6e581b51d Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:52:08 -0800
-Subject: [PATCH 12/16] Accept plain HTTP MCP and connector URLs when the
+Subject: [PATCH 12/33] Accept plain HTTP MCP and connector URLs when the
  operator opts in
 
 Adds a deployment-owner escape (MCP_ALLOW_HTTP) that permits plain HTTP MCP

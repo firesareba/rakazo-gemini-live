@@ -1,0 +1,59 @@
+From 9c1fc781f0d3d96d7bc0390c455b37b19866cdc6 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:27:40 -0800
+Subject: [PATCH 26/33] Send contiguous audio frames and name the output sample
+ rate
+
+---
+ apps/web/src/lib/calls/live-audio.ts | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/apps/web/src/lib/calls/live-audio.ts b/apps/web/src/lib/calls/live-audio.ts
+index ffde245f3..11f4a45f1 100644
+--- a/apps/web/src/lib/calls/live-audio.ts
++++ b/apps/web/src/lib/calls/live-audio.ts
+@@ -7,7 +7,7 @@
+ /** The rate the server relays to the provider; the browser resamples down to it. */
+ const LIVE_INPUT_RATE = 16000;
+ /** The rate the provider speaks at; chunks are decoded and played back. */
+-const LIVE_OUTPUT_SAMPLE_RATES = [24000];
++const LIVE_OUTPUT_SAMPLE_RATE = 24000;
+ 
+ export type LiveTranscript = { side: "user" | "model"; text: string };
+ 
+@@ -52,7 +52,11 @@ export function liveCallWithAudio(
+ 
+   return {
+     sendAudio(pcm) {
+-      if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
++      if (socket.readyState !== WebSocket.OPEN) return;
++      // A copy on its own buffer: the socket sends one contiguous ArrayBuffer.
++      const frame = new Uint8Array(pcm.byteLength);
++      frame.set(pcm);
++      socket.send(frame.buffer as ArrayBuffer);
+     },
+     endTurn() {
+       if (socket.readyState === WebSocket.OPEN)
+@@ -105,7 +109,7 @@ export class LiveAudioPlayer {
+   private closed = false;
+ 
+   private audioContext(): AudioContext {
+-    this.context ??= new AudioContext({ sampleRate: LIVE_OUTPUT_SAMPLE_RATES[0] });
++    this.context ??= new AudioContext({ sampleRate: LIVE_OUTPUT_SAMPLE_RATE });
+     return this.context;
+   }
+ 
+@@ -153,8 +157,8 @@ function pcmToWavBytes(pcm: Uint8Array): Uint8Array {
+   view.setUint32(16, 16, true);
+   view.setUint16(20, 1, true);
+   view.setUint16(22, 1, true);
+-  view.setUint32(24, LIVE_OUTPUT_SAMPLE_RATES[0], true);
+-  view.setUint32(28, LIVE_OUTPUT_SAMPLE_RATES[0] * 2, true);
++  view.setUint32(24, LIVE_OUTPUT_SAMPLE_RATE, true);
++  view.setUint32(28, LIVE_OUTPUT_SAMPLE_RATE * 2, true);
+   view.setUint16(32, 2, true);
+   view.setUint16(34, 16, true);
+   ascii(36, "data");
+-- 
+2.39.5 (Apple Git-154)
+

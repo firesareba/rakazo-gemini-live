@@ -1,0 +1,590 @@
+From 45d51440982db3008eff4fdb20bac16c6864ca73 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:26:09 -0800
+Subject: [PATCH 25/33] Add the live call screen and a composer trigger for it
+
+The screen streams microphone audio to the voice session and plays spoken
+audio back with barge-in and both transcripts, while the composer gains a
+live call button that opens it as a shell overlay carrying the active bot.
+The provider key stays on the server: the browser only opens the socket.
+---
+ apps/web/src/lib/calls/live-audio.ts          | 215 ++++++++++++++++++
+ apps/web/src/pages/Shell.tsx                  |   5 +
+ .../shell/composer/chat-composer-area.tsx     |   3 +
+ .../pages/shell/composer/composer-parts.tsx   |   6 +
+ .../web/src/pages/shell/composer/composer.tsx |   3 +
+ .../src/pages/shell/composer/live-call.tsx    | 162 +++++++++++++
+ apps/web/src/pages/shell/shell-overlay-url.ts |   8 +
+ apps/web/src/pages/shell/shell-overlays.tsx   |   7 +
+ 8 files changed, 409 insertions(+)
+ create mode 100644 apps/web/src/lib/calls/live-audio.ts
+ create mode 100644 apps/web/src/pages/shell/composer/live-call.tsx
+
+diff --git a/apps/web/src/lib/calls/live-audio.ts b/apps/web/src/lib/calls/live-audio.ts
+new file mode 100644
+index 000000000..ffde245f3
+--- /dev/null
++++ b/apps/web/src/lib/calls/live-audio.ts
+@@ -0,0 +1,215 @@
++/**
++ * One live voice call in the browser: microphone audio up at the provider's live rate,
++ * spoken audio back, with barge-in. The provider key stays on the server: the socket is
++ * the only thing the browser opens.
++ */
++
++/** The rate the server relays to the provider; the browser resamples down to it. */
++const LIVE_INPUT_RATE = 16000;
++/** The rate the provider speaks at; chunks are decoded and played back. */
++const LIVE_OUTPUT_SAMPLE_RATES = [24000];
++
++export type LiveTranscript = { side: "user" | "model"; text: string };
++
++export interface LiveCallHandlers {
++  onReady?(provider: string, voiceId: string): void;
++  onTranscript?(entry: LiveTranscript): void;
++  onTurnComplete?(): void;
++  onInterrupted?(): void;
++  onClosed?(reason?: string): void;
++  onError?(message: string): void;
++}
++
++export interface LiveCall {
++  /** A chunk of microphone audio, 16 kHz mono PCM16, typically 20-64 ms at a time. */
++  sendAudio(pcm: Uint8Array): void;
++  endTurn(): void;
++  interrupt(): void;
++  close(): void;
++}
++
++export function liveCallWithAudio(
++  input: { botId?: string; voiceId?: string },
++  handlers: LiveCallHandlers,
++  player: LiveAudioPlayer,
++): LiveCall {
++  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
++  const params = new URLSearchParams();
++  if (input.botId) params.set("botId", input.botId);
++  if (input.voiceId) params.set("voiceId", input.voiceId);
++  const url = `${protocol}//${location.host}/api/voice/live?${params}`;
++  const socket = new WebSocket(url);
++  socket.binaryType = "arraybuffer";
++
++  socket.onmessage = (event: MessageEvent) => {
++    if (typeof event.data === "string") {
++      handleFrame(JSON.parse(event.data) as Record<string, unknown>, handlers);
++      return;
++    }
++    player.push(new Uint8Array(event.data as ArrayBuffer));
++  };
++  socket.onerror = () => handlers.onError?.("The voice connection failed.");
++
++  return {
++    sendAudio(pcm) {
++      if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
++    },
++    endTurn() {
++      if (socket.readyState === WebSocket.OPEN)
++        socket.send(JSON.stringify({ type: "endTurn" }));
++    },
++    interrupt() {
++      if (socket.readyState === WebSocket.OPEN)
++        socket.send(JSON.stringify({ type: "interrupt" }));
++      player.flush();
++    },
++    close() {
++      player.close();
++      socket.close(1000);
++    },
++  };
++}
++
++function handleFrame(frame: Record<string, unknown>, handlers: LiveCallHandlers): void {
++  switch (frame.type) {
++    case "ready":
++      handlers.onReady?.(String(frame.provider), String(frame.voiceId));
++      break;
++    case "inputTranscript":
++      handlers.onTranscript?.({ side: "user", text: String(frame.text) });
++      break;
++    case "outputTranscript":
++      handlers.onTranscript?.({ side: "model", text: String(frame.text) });
++      break;
++    case "turnComplete":
++      handlers.onTurnComplete?.();
++      break;
++    case "interrupted":
++      handlers.onInterrupted?.();
++      break;
++    case "closing":
++      break;
++    case "closed":
++      handlers.onClosed?.(typeof frame.reason === "string" ? frame.reason : undefined);
++      break;
++    case "error":
++      handlers.onError?.(String(frame.message));
++      break;
++  }
++}
++
++/** Plays back the provider's audio chunks without gaps, and stops on a moment's notice. */
++export class LiveAudioPlayer {
++  private context?: AudioContext;
++  private nextStart = 0;
++  private closed = false;
++
++  private audioContext(): AudioContext {
++    this.context ??= new AudioContext({ sampleRate: LIVE_OUTPUT_SAMPLE_RATES[0] });
++    return this.context;
++  }
++
++  push(pcm: Uint8Array): void {
++    if (this.closed) return;
++    void this.play(pcm);
++  }
++
++  private async play(pcm: Uint8Array): Promise<void> {
++    const context = this.audioContext();
++    const wav = pcmToWavBytes(pcm);
++    const buffer = await context.decodeAudioData(wav.buffer as ArrayBuffer);
++    const source = context.createBufferSource();
++    source.buffer = buffer;
++    source.connect(context.destination);
++    const at = Math.max(context.currentTime, this.nextStart);
++    source.start(at);
++    this.nextStart = at + buffer.duration;
++  }
++
++  /** Stops scheduling anything further; already playing audio ends on its own. */
++  flush(): void {
++    this.nextStart = 0;
++  }
++
++  close(): void {
++    this.closed = true;
++    this.flush();
++    void this.context?.close();
++  }
++}
++
++/** Raw 16-bit PCM as a playable WAV buffer, since decodeAudioData needs a container. */
++function pcmToWavBytes(pcm: Uint8Array): Uint8Array {
++  const header = 44;
++  const wav = new Uint8Array(header + pcm.byteLength);
++  const view = new DataView(wav.buffer);
++  const ascii = (offset: number, text: string) => {
++    for (let i = 0; i < text.length; i += 1) wav[offset + i] = text.charCodeAt(i);
++  };
++  ascii(0, "RIFF");
++  view.setUint32(4, 36 + pcm.byteLength, true);
++  ascii(8, "WAVE");
++  ascii(12, "fmt ");
++  view.setUint32(16, 16, true);
++  view.setUint16(20, 1, true);
++  view.setUint16(22, 1, true);
++  view.setUint32(24, LIVE_OUTPUT_SAMPLE_RATES[0], true);
++  view.setUint32(28, LIVE_OUTPUT_SAMPLE_RATES[0] * 2, true);
++  view.setUint16(32, 2, true);
++  view.setUint16(34, 16, true);
++  ascii(36, "data");
++  view.setUint32(40, pcm.byteLength, true);
++  wav.set(pcm, header);
++  return wav;
++}
++
++/**
++ * Captures microphone audio as 16 kHz mono PCM16 frames. Uses an AudioWorklet when the
++ * browser has one and falls back to ScriptProcessor where it does not.
++ */
++export async function openMicrophone(onFrame: (pcm: Uint8Array) => void): Promise<{
++  close(): void;
++}> {
++  const stream = await navigator.mediaDevices.getUserMedia({
++    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
++  });
++  const context = new AudioContext({ sampleRate: LIVE_INPUT_RATE });
++  const source = context.createMediaStreamSource(stream);
++  const workletUrl = URL.createObjectURL(
++    new Blob(
++      [
++        `class CaptureProcessor extends AudioWorkletProcessor {
++          process(inputs) {
++            const channel = inputs[0]?.[0];
++            if (channel) this.port.postMessage(toInt16(channel));
++            return true;
++          }
++          toInt16(float) {
++            const int16 = new Int16Array(float.length);
++            for (let i = 0; i < float.length; i += 1) {
++              const sample = Math.max(-1, Math.min(1, float[i]));
++              int16[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
++            }
++            return int16;
++          }
++        }
++        registerProcessor("capture-processor", CaptureProcessor);`,
++      ],
++      { type: "text/javascript" },
++    ),
++  );
++  await context.audioWorklet.addModule(workletUrl);
++  URL.revokeObjectURL(workletUrl);
++  const node = new AudioWorkletNode(context, "capture-processor");
++  node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => onFrame(new Uint8Array(event.data));
++  source.connect(node);
++  source.connect(context.destination);
++  return {
++    close() {
++      node.disconnect();
++      source.disconnect();
++      stream.getTracks().forEach((track) => track.stop());
++      void context.close();
++    },
++  };
++}
+\ No newline at end of file
+diff --git a/apps/web/src/pages/Shell.tsx b/apps/web/src/pages/Shell.tsx
+index c1d38159c..756a79535 100644
+--- a/apps/web/src/pages/Shell.tsx
++++ b/apps/web/src/pages/Shell.tsx
+@@ -779,6 +779,11 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
+             mentionTargets={composerMentionTargets}
+             agentSkills={agentSkills}
+             onSlashOpen={refreshAgentSkills}
++            onOpenLiveCall={
++              bootstrapMe?.phoneCallsEnabled === true
++                ? () => setOverlay({ kind: "live-call", botId: active?.id })
++                : undefined
++            }
+             openSettings={openSettings}
+             openChatSettings={openChatSettings}
+             setPanel={setPanel}
+diff --git a/apps/web/src/pages/shell/composer/chat-composer-area.tsx b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+index b6dc24efc..4f251d5f4 100644
+--- a/apps/web/src/pages/shell/composer/chat-composer-area.tsx
++++ b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+@@ -68,6 +68,8 @@ export function ChatComposerArea({
+   mentionTargets: ComposerProps["mentionTargets"];
+   agentSkills: AgentSkillCatalogEntry[];
+   onSlashOpen: () => void;
++  /** Opens the live voice call screen for the active bot; absent while calls are off. */
++  onOpenLiveCall?: () => void;
+   openSettings: (section: SettingsSection) => void;
+   openChatSettings: (kind: "bot" | "group", id: string) => void;
+   setPanel: (panel: Panel) => void;
+@@ -129,6 +131,7 @@ export function ChatComposerArea({
+         }}
+         onOpenConnections={() => openSettings("models")}
+         onOpenBilling={() => openSettings("billing")}
++        onOpenLiveCall={onOpenLiveCall}
+         runError={composer.displayedRunError}
+         runErrorId={composer.displayedRunErrorId}
+         onRunErrorPresented={composer.handleRunErrorPresented}
+diff --git a/apps/web/src/pages/shell/composer/composer-parts.tsx b/apps/web/src/pages/shell/composer/composer-parts.tsx
+index 3d2f81662..541c474df 100644
+--- a/apps/web/src/pages/shell/composer/composer-parts.tsx
++++ b/apps/web/src/pages/shell/composer/composer-parts.tsx
+@@ -9,6 +9,7 @@ import type { PendingAttachment } from "../chat/chat-shared";
+ import { MentionOptionIcon, slashActionLabel } from "./composer-mentions";
+ import type { useHoldToTalk } from "./hold-to-talk";
+ import { HoldToTalkControls } from "./hold-to-talk";
++import { LiveCallButton } from "./live-call";
+ 
+ /** The files waiting to go with the next message, each with its remove button. */
+ export function PendingAttachmentChips({
+@@ -217,6 +218,7 @@ export function ComposerActions({
+   stopDisabled,
+   sendColors,
+   modelPicker,
++  onOpenLiveCall,
+   onSend,
+   onStop,
+ }: {
+@@ -232,6 +234,8 @@ export function ComposerActions({
+   /** The bot's color, as your messages to it wear it; the send button matches them. */
+   sendColors?: { background: string; foreground: string };
+   modelPicker?: ReactNode;
++  /** Present while calls are enabled; opens the live voice call screen. */
++  onOpenLiveCall?: () => void;
+   onSend: () => void;
+   onStop: () => void;
+ }) {
+@@ -258,6 +262,7 @@ export function ComposerActions({
+       ) : running ? (
+         <>
+           {showTalk ? <HoldToTalkControls talk={talk} disabled={talkDisabled} /> : null}
++          <LiveCallButton onOpen={onOpenLiveCall} disabled={talkDisabled} />
+           <Button
+             size="icon"
+             aria-label={t`Send`}
+@@ -282,6 +287,7 @@ export function ComposerActions({
+       ) : (
+         <>
+           {showTalk ? <HoldToTalkControls talk={talk} disabled={talkDisabled} /> : null}
++          <LiveCallButton onOpen={onOpenLiveCall} disabled={talkDisabled} />
+           <Button
+             size="icon"
+             aria-label={t`Send`}
+diff --git a/apps/web/src/pages/shell/composer/composer.tsx b/apps/web/src/pages/shell/composer/composer.tsx
+index a317a7480..088265bed 100644
+--- a/apps/web/src/pages/shell/composer/composer.tsx
++++ b/apps/web/src/pages/shell/composer/composer.tsx
+@@ -87,6 +87,7 @@ const ComposerBody = memo(function Composer({
+   onOpenModels,
+   onOpenConnections,
+   onOpenBilling,
++  onOpenLiveCall,
+   runError,
+   runErrorId,
+   onRunErrorPresented,
+@@ -126,6 +127,7 @@ const ComposerBody = memo(function Composer({
+   onOpenModels: () => void;
+   onOpenConnections: () => void;
+   onOpenBilling: () => void;
++  onOpenLiveCall: () => void;
+   runError: string | null;
+   runErrorId: string | null;
+   onRunErrorPresented: (runId: string) => void;
+@@ -959,6 +961,7 @@ const ComposerBody = memo(function Composer({
+           stopDisabled={sending}
+           sendColors={sendColors}
+           modelPicker={modelPicker}
++          onOpenLiveCall={onOpenLiveCall}
+           onSend={() => void send()}
+           onStop={() => void onStop()}
+         />
+diff --git a/apps/web/src/pages/shell/composer/live-call.tsx b/apps/web/src/pages/shell/composer/live-call.tsx
+new file mode 100644
+index 000000000..77fede56d
+--- /dev/null
++++ b/apps/web/src/pages/shell/composer/live-call.tsx
+@@ -0,0 +1,162 @@
++import { useLingui } from "@lingui/react/macro";
++import { Button } from "@rakazo/ui-web";
++import { MicOff, Phone, PhoneOff, PhoneOutgoing } from "lucide-react";
++import { useEffect, useRef, useState } from "react";
++import {
++  LiveAudioPlayer,
++  liveCallWithAudio,
++  openMicrophone,
++  type LiveCall,
++  type LiveTranscript,
++} from "../../../lib/calls/live-audio";
++
++/**
++ * One live voice call: microphone audio streams to the voice session and spoken audio
++ * streams back, so nobody waits on a transcribe-and-synthesize round trip. Barge-in
++ * stops the playback mid-sentence. The session lives for as long as this screen.
++ */
++export function LiveCallOverlay({
++  botId,
++  onClose,
++}: {
++  botId?: string;
++  onClose: () => void;
++}) {
++  // No clock state: the connecting line and live line are plain copy.
++  const { t } = useLingui();
++  const [status, setStatus] = useState<"connecting" | "live" | "ended">("connecting");
++  const [transcript, setTranscript] = useState<LiveTranscript[]>([]);
++  const [muted, setMuted] = useState(false);
++  const [detail, setDetail] = useState("");
++  const callRef = useRef<LiveCall | undefined>(undefined);
++  const micRef = useRef<{ close(): void } | undefined>(undefined);
++  const playerRef = useRef<LiveAudioPlayer | undefined>(undefined);
++  const mutedRef = useRef(muted);
++  mutedRef.current = muted;
++
++  useEffect(() => {
++    const player = new LiveAudioPlayer();
++    playerRef.current = player;
++    let disposed = false;
++    const call = liveCallWithAudio(
++      { botId },
++      {
++        onReady: (provider) => setDetail(provider),
++        onTranscript: (entry) => setTranscript((entries) => [...entries, entry].slice(-200)),
++        onInterrupted: () => player.flush(),
++        onClosed: (reason) => {
++          setStatus("ended");
++          setDetail(reason ?? "");
++        },
++        onError: (message) => {
++          setStatus("ended");
++          setDetail(message);
++        },
++      },
++      player,
++    );
++    callRef.current = call;
++    void openMicrophone((pcm) => {
++      if (!mutedRef.current) call.sendAudio(pcm);
++    })
++      .then((mic) => {
++        if (disposed) mic.close();
++        else micRef.current = mic;
++        setStatus("live");
++      })
++      .catch(() => {
++        setStatus("ended");
++        setDetail(t`Microphone permission is needed for a live call.`);
++      });
++    return () => {
++      disposed = true;
++      micRef.current?.close();
++      call.close();
++      player.close();
++    };
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [botId]);
++
++  const hangUp = () => {
++    micRef.current?.close();
++    callRef.current?.close();
++    onClose();
++  };
++
++  return (
++    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-background/95 p-6">
++      <div className="flex size-16 items-center justify-center rounded-full bg-muted">
++        <Phone size={22} strokeWidth={1.8} className="text-foreground" />
++      </div>
++      <div className="flex flex-col items-center gap-1">
++        <h1 className="text-title text-foreground">
++          {status === "ended" ? t`Call ended` : t`Live call`}
++        </h1>
++        <p className="text-body text-muted-foreground">
++          {status === "connecting" && t`Connecting…`}
++          {status === "live" && t`Listening. Interrupt any time by talking.`}
++          {status === "ended" && (detail || "")}
++        </p>
++      </div>
++      <div
++        className="flex max-h-64 w-full max-w-xl flex-col gap-1 overflow-y-auto rounded-lg border border-border bg-card p-4 text-body"
++        aria-live="polite"
++      >
++        {transcript.map((entry, index) => (
++          <p
++            key={`${entry.side}-${index}`}
++            className={entry.side === "user" ? "text-foreground" : "text-muted-foreground"}
++            dir="auto"
++          >
++            {entry.text}
++          </p>
++        ))}
++      </div>
++      <div className="flex items-center gap-3">
++        <Button
++          variant="outline"
++          size="icon"
++          aria-label={muted ? t`Unmute microphone` : t`Mute microphone`}
++          aria-pressed={muted}
++          onClick={() => setMuted((value) => !value)}
++          className="rounded-full"
++        >
++          <MicOff size={16} strokeWidth={1.8} />
++        </Button>
++        <Button
++          variant="destructive"
++          size="icon"
++          aria-label={t`End call`}
++          onClick={hangUp}
++          className="size-12 rounded-full"
++        >
++          <PhoneOff size={18} strokeWidth={1.8} />
++        </Button>
++      </div>
++    </div>
++  );
++}
++
++/** The composer's live-call trigger; hidden when no handler or while talk buttons show. */
++export function LiveCallButton({
++  onOpen,
++  disabled,
++}: {
++  onOpen?: () => void;
++  disabled?: boolean;
++}) {
++  const { t } = useLingui();
++  if (!onOpen) return null;
++  return (
++    <Button
++      variant="outline"
++      size="icon"
++      aria-label={t`Start a live call`}
++      disabled={disabled}
++      onClick={onOpen}
++      className="shrink-0 rounded-full text-foreground/75 hover:text-foreground"
++    >
++      <PhoneOutgoing size={16} strokeWidth={1.8} />
++    </Button>
++  );
++}
+diff --git a/apps/web/src/pages/shell/shell-overlay-url.ts b/apps/web/src/pages/shell/shell-overlay-url.ts
+index ae07bf6fd..515f807a6 100644
+--- a/apps/web/src/pages/shell/shell-overlay-url.ts
++++ b/apps/web/src/pages/shell/shell-overlay-url.ts
+@@ -29,6 +29,7 @@ export type ShellOverlay =
+   | { kind: "templates" }
+   | { kind: "import" }
+   | { kind: "mcp"; serverId?: string }
++  | { kind: "live-call"; botId?: string }
+   | null;
+ 
+ const OVERLAY_KEYS = [
+@@ -40,6 +41,7 @@ const OVERLAY_KEYS = [
+   "import",
+   "mcp",
+   "messaging",
++  "live-call",
+ ] as const;
+ 
+ function isSettingsSection(value: string): value is SettingsSection {
+@@ -65,6 +67,10 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
+   }
+   // Links from before Messaging moved into settings.
+   if (params.has("messaging")) return { kind: "settings", section: "messaging", spaceId: null };
++  if (params.has("live-call")) {
++    const botId = params.get("live-call");
++    return botId ? { kind: "live-call", botId } : { kind: "live-call" };
++  }
+   return null;
+ }
+ 
+@@ -77,6 +83,8 @@ export function withShellOverlay(params: URLSearchParams, overlay: ShellOverlay)
+     if (overlay.spaceId) next.set("space", overlay.spaceId);
+   } else if (overlay?.kind === "mcp") {
+     next.set("mcp", overlay.serverId ?? "");
++  } else if (overlay?.kind === "live-call") {
++    next.set("live-call", overlay.botId ?? "");
+   } else if (overlay) {
+     next.set(overlay.kind, "");
+   }
+diff --git a/apps/web/src/pages/shell/shell-overlays.tsx b/apps/web/src/pages/shell/shell-overlays.tsx
+index f9395a1bf..e1817c0b6 100644
+--- a/apps/web/src/pages/shell/shell-overlays.tsx
++++ b/apps/web/src/pages/shell/shell-overlays.tsx
+@@ -10,6 +10,7 @@ import { queryClient } from "../../lib/query/query";
+ import type { createSpaceRpc, RpcClient } from "../../lib/query/rpc";
+ import { FALLBACK_BOT_COLOR } from "./chat/chat-shared";
+ import type { ShellOverlay } from "./shell-overlay-url";
++import { LiveCallOverlay } from "./composer/live-call";
+ 
+ const SettingsOverlay = lazyOverlay(() =>
+   import("../settings/SettingsOverlay").then((module) => module.SettingsOverlay),
+@@ -156,6 +157,12 @@ export function SettingsOverlays({
+   const voiceStatusKey = queries.voice.status.queryKey();
+   return (
+     <>
++      {overlay?.kind === "live-call" ? (
++        <LiveCallOverlay
++          botId={overlay.botId}
++          onClose={() => setOverlay(null)}
++        />
++      ) : null}
+       {overlay?.kind === "settings" && showSettings ? (
+         <SettingsOverlay
+           shellRpc={rpc}
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,7 +1,7 @@
 From a51a6fac1c3c16dc850fffe0677b925570a37f94 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 13:39:15 -0800
-Subject: [PATCH 15/16] List the live Gemini Live models that are still served
+Subject: [PATCH 15/33] List the live Gemini Live models that are still served
 
 Google retired the 3.1 Flash Live and 2.5 native audio dialog ids on
 November 17, so the catalog lists Gemini 4 Live, 3.8 Live and 3.8 Live

@@ -1,0 +1,40 @@
+From cf529696de7105f40803c2f5652c3ac9fc6dfe17 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:28:36 -0800
+Subject: [PATCH 27/33] Destructure the live call prop in the composer area and
+ make it optional
+
+---
+ apps/web/src/pages/shell/composer/chat-composer-area.tsx | 1 +
+ apps/web/src/pages/shell/composer/composer.tsx           | 3 ++-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/apps/web/src/pages/shell/composer/chat-composer-area.tsx b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+index 4f251d5f4..ffac3e336 100644
+--- a/apps/web/src/pages/shell/composer/chat-composer-area.tsx
++++ b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+@@ -68,6 +68,7 @@ export function ChatComposerArea({
+   mentionTargets: ComposerProps["mentionTargets"];
+   agentSkills: AgentSkillCatalogEntry[];
+   onSlashOpen: () => void;
++  onOpenLiveCall?: () => void;
+   /** Opens the live voice call screen for the active bot; absent while calls are off. */
+   onOpenLiveCall?: () => void;
+   openSettings: (section: SettingsSection) => void;
+diff --git a/apps/web/src/pages/shell/composer/composer.tsx b/apps/web/src/pages/shell/composer/composer.tsx
+index 088265bed..eecc5146b 100644
+--- a/apps/web/src/pages/shell/composer/composer.tsx
++++ b/apps/web/src/pages/shell/composer/composer.tsx
+@@ -127,7 +127,8 @@ const ComposerBody = memo(function Composer({
+   onOpenModels: () => void;
+   onOpenConnections: () => void;
+   onOpenBilling: () => void;
+-  onOpenLiveCall: () => void;
++  /** Present while calls are enabled; opens the live voice call screen. */
++  onOpenLiveCall?: () => void;
+   runError: string | null;
+   runErrorId: string | null;
+   onRunErrorPresented: (runId: string) => void;
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,274 @@
+From 42b69d32700869c7cf496c32d93223351206f47c Mon Sep 17 00:00:00 2001
+From: firesareba <firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:50:43 +0000
+Subject: [PATCH 33/33] Format the live session and call wiring
+
+---
+ apps/api/src/calls/live-session.test.ts       | 16 ++++++------
+ apps/api/src/calls/live-session.ts            | 16 ++++++------
+ apps/api/src/calls/voice-live.ts              | 15 +++++++----
+ apps/api/src/routes/threads.ts                |  2 +-
+ apps/web/src/lib/calls/live-audio.ts          |  8 +++---
+ .../src/pages/shell/composer/live-call.tsx    | 25 +++----------------
+ 6 files changed, 35 insertions(+), 47 deletions(-)
+
+diff --git a/apps/api/src/calls/live-session.test.ts b/apps/api/src/calls/live-session.test.ts
+index a8232d371..8f98e9a27 100644
+--- a/apps/api/src/calls/live-session.test.ts
++++ b/apps/api/src/calls/live-session.test.ts
+@@ -2,7 +2,6 @@ import type { LiveVoiceEvent, LiveVoiceSession } from "@rakazo/adapter-kit";
+ import * as adapters from "@rakazo/adapters";
+ import type { Actor } from "@rakazo/contracts";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+-import type { VoiceDeps } from "./voice.js";
+ import {
+   attachLivePipe,
+   closeLiveForCall,
+@@ -10,6 +9,7 @@ import {
+   liveTranscriptSink,
+   openLiveForCall,
+ } from "./live-session.js";
++import type { VoiceDeps } from "./voice.js";
+ 
+ const actor = { userId: "user-1", spaceId: "space-1" } as Actor;
+ 
+@@ -70,7 +70,9 @@ function scriptedSession() {
+   };
+ }
+ 
+-function deps(overrides: { bot?: unknown; preference?: unknown; openLive?: unknown } = {}): VoiceDeps {
++function deps(
++  overrides: { bot?: unknown; preference?: unknown; openLive?: unknown } = {},
++): VoiceDeps {
+   return {
+     prisma: {
+       bot: { findFirst: vi.fn().mockResolvedValue(overrides.bot ?? null) },
+@@ -150,7 +152,9 @@ describe("openLiveForCall", () => {
+   });
+ 
+   it("reports the error the provider refused with", async () => {
+-    liveProvider(vi.fn().mockRejectedValue(new Error("The voice session did not connect in time.")));
++    liveProvider(
++      vi.fn().mockRejectedValue(new Error("The voice session did not connect in time.")),
++    );
+     await expect(openLiveForCall(deps(), actor, { callId: "call-4" })).resolves.toEqual({
+       ok: false,
+       refusal: "The voice session did not connect in time.",
+@@ -220,9 +224,7 @@ describe("liveTranscriptSink", () => {
+         prisma: {
+           $transaction: async (work: (tx: unknown) => Promise<unknown>) =>
+             work({
+-              $queryRaw: vi
+-                .fn()
+-                .mockResolvedValue([{ bypass: null, key: null, login: "test" }]),
++              $queryRaw: vi.fn().mockResolvedValue([{ bypass: null, key: null, login: "test" }]),
+               $executeRaw: vi.fn().mockResolvedValue(1),
+               thread: {
+                 update: vi
+@@ -261,4 +263,4 @@ describe("liveTranscriptSink", () => {
+     });
+     expect(notify).toHaveBeenCalledTimes(2);
+   });
+-});
+\ No newline at end of file
++});
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index e5855f7ff..fd688f013 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -1,13 +1,13 @@
+-import { bestEffort, getLogger } from "@rakazo/logging";
+ import type { LiveVoiceSession } from "@rakazo/adapter-kit";
+ import { NoVoiceConfigured } from "@rakazo/adapters";
+ import type { Actor } from "@rakazo/contracts";
++import type { PrismaClient } from "@rakazo/db";
+ import {
+   appendEventInTransaction,
+   createThreadMessageInTransaction,
+   isUniqueViolation,
+-  type PrismaClient,
+ } from "@rakazo/db";
++import { bestEffort, getLogger } from "@rakazo/logging";
+ import type { VoiceDeps } from "./voice.js";
+ import { resolveVoiceTarget, voiceContext, voiceProviderFor } from "./voice.js";
+ 
+@@ -134,7 +134,9 @@ export async function openLiveForCall(
+         apiKey: target.apiKey,
+         voiceId: target.voiceId,
+         model: target.cred.speechModel || undefined,
+-        systemInstruction: input.botId ? await botInstructions(deps, actor, input.botId) : undefined,
++        systemInstruction: input.botId
++          ? await botInstructions(deps, actor, input.botId)
++          : undefined,
+         signal: controller.signal,
+       },
+       voiceContext(actor, controller.signal),
+@@ -221,16 +223,14 @@ async function pump(entry: LiveCallSession): Promise<void> {
+           for (const pipe of [...entry.pipes]) pipe({ kind: "audio", pcm: event.pcm });
+           break;
+         case "inputTranscript":
+-          for (const pipe of [...entry.pipes])
+-            pipe({ kind: "inputTranscript", text: event.text });
++          for (const pipe of [...entry.pipes]) pipe({ kind: "inputTranscript", text: event.text });
+           await bestEffort(
+             "persisting the live transcript",
+             entry.sink?.persistUserTurn(event.text),
+           );
+           break;
+         case "outputTranscript":
+-          for (const pipe of [...entry.pipes])
+-            pipe({ kind: "outputTranscript", text: event.text });
++          for (const pipe of [...entry.pipes]) pipe({ kind: "outputTranscript", text: event.text });
+           await bestEffort(
+             "persisting the live transcript",
+             entry.sink?.persistModelTurn(event.text),
+@@ -250,4 +250,4 @@ async function pump(entry: LiveCallSession): Promise<void> {
+     getLogger().warn("the live voice session ended", { error, callId: entry.callId });
+     closeLiveForCall(entry.callId);
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 257d138a6..4fe4cde73 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -1,8 +1,8 @@
+-import { upgradeWebSocket } from "@hono/node-server";
+ import type { WebSocketLike } from "@hono/node-server";
++import { upgradeWebSocket } from "@hono/node-server";
++import type { Actor } from "@rakazo/contracts";
+ import type { Context, Hono } from "hono";
+ import type { WSEvents } from "hono/ws";
+-import type { Actor } from "@rakazo/contracts";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+ import { attachLivePipe } from "./live-session.js";
+@@ -36,7 +36,10 @@ export function mountVoiceLiveRoutes(
+     return next();
+   });
+ 
+-  app.get("/api/voice/live", upgradeWebSocket((c) => liveEvents(c)));
++  app.get(
++    "/api/voice/live",
++    upgradeWebSocket((c) => liveEvents(c)),
++  );
+ }
+ 
+ function refusalEvents(reason: string, code: number): WSEvents<WebSocketLike> {
+@@ -58,7 +61,9 @@ function liveEvents(c: Context): WSEvents<WebSocketLike> {
+           ws.send(bytes.buffer as ArrayBuffer);
+           return;
+         }
+-        ws.send(JSON.stringify({ type: frame.kind, text: "text" in frame ? frame.text : undefined }));
++        ws.send(
++          JSON.stringify({ type: frame.kind, text: "text" in frame ? frame.text : undefined }),
++        );
+       });
+       if (!attached) {
+         ws.close(4000, "This call has no live voice session. Answer the call first.");
+@@ -110,4 +115,4 @@ function parseClientFrame(raw: string): LiveVoiceClientFrame | undefined {
+     return undefined;
+   }
+   return undefined;
+-}
+\ No newline at end of file
++}
+diff --git a/apps/api/src/routes/threads.ts b/apps/api/src/routes/threads.ts
+index 499f26997..a2efdb015 100644
+--- a/apps/api/src/routes/threads.ts
++++ b/apps/api/src/routes/threads.ts
+@@ -10,7 +10,6 @@ import {
+   wakeRun,
+ } from "@rakazo/adapters";
+ import type { Actor, CardAnswer } from "@rakazo/contracts";
+-import { openLiveForCall, closeLiveForCall, liveTranscriptSink } from "../calls/live-session.js";
+ import { sendHasContent } from "@rakazo/contracts";
+ import {
+   CALL_CLIENT_NONCE_PREFIX,
+@@ -36,6 +35,7 @@ import {
+ } from "@rakazo/db";
+ import { HANG_UP_PROMPT } from "../bots/hidden-turns.prompt.js";
+ import { assertTeachingSendAllowed } from "../bots/taught-skills.js";
++import { closeLiveForCall, liveTranscriptSink, openLiveForCall } from "../calls/live-session.js";
+ import {
+   createRoutineTestRun,
+   routineTestRunNonce,
+diff --git a/apps/web/src/lib/calls/live-audio.ts b/apps/web/src/lib/calls/live-audio.ts
+index 503b8eaa1..37612b5fb 100644
+--- a/apps/web/src/lib/calls/live-audio.ts
++++ b/apps/web/src/lib/calls/live-audio.ts
+@@ -60,12 +60,10 @@ export function liveCallWithAudio(
+       socket.send(frame.buffer as ArrayBuffer);
+     },
+     endTurn() {
+-      if (socket.readyState === WebSocket.OPEN)
+-        socket.send(JSON.stringify({ type: "endTurn" }));
++      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "endTurn" }));
+     },
+     interrupt() {
+-      if (socket.readyState === WebSocket.OPEN)
+-        socket.send(JSON.stringify({ type: "interrupt" }));
++      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "interrupt" }));
+       player.flush();
+     },
+     close() {
+@@ -217,4 +215,4 @@ export async function openMicrophone(onFrame: (pcm: Uint8Array) => void): Promis
+       void context.close();
+     },
+   };
+-}
+\ No newline at end of file
++}
+diff --git a/apps/web/src/pages/shell/composer/live-call.tsx b/apps/web/src/pages/shell/composer/live-call.tsx
+index 5169efee0..9d8aac27b 100644
+--- a/apps/web/src/pages/shell/composer/live-call.tsx
++++ b/apps/web/src/pages/shell/composer/live-call.tsx
+@@ -2,26 +2,15 @@ import { useLingui } from "@lingui/react/macro";
+ import { Button } from "@rakazo/ui-web";
+ import { MicOff, Phone, PhoneOff, PhoneOutgoing } from "lucide-react";
+ import { useEffect, useRef, useState } from "react";
+-import {
+-  LiveAudioPlayer,
+-  liveCallWithAudio,
+-  openMicrophone,
+-  type LiveCall,
+-  type LiveTranscript,
+-} from "../../../lib/calls/live-audio";
++import type { LiveCall, LiveTranscript } from "../../../lib/calls/live-audio";
++import { LiveAudioPlayer, liveCallWithAudio, openMicrophone } from "../../../lib/calls/live-audio";
+ 
+ /**
+  * One live voice call: microphone audio streams to the voice session and spoken audio
+  * streams back, so nobody waits on a transcribe-and-synthesize round trip. Barge-in
+  * stops the playback mid-sentence. The session lives for as long as this screen.
+  */
+-export function LiveCallOverlay({
+-  callId,
+-  onClose,
+-}: {
+-  callId?: string;
+-  onClose: () => void;
+-}) {
++export function LiveCallOverlay({ callId, onClose }: { callId?: string; onClose: () => void }) {
+   // No clock state: the connecting line and live line are plain copy.
+   const { t } = useLingui();
+   const [status, setStatus] = useState<"connecting" | "live" | "ended">("connecting");
+@@ -138,13 +127,7 @@ export function LiveCallOverlay({
+ }
+ 
+ /** The composer's live-call trigger; hidden when no handler or while talk buttons show. */
+-export function LiveCallButton({
+-  onOpen,
+-  disabled,
+-}: {
+-  onOpen?: () => void;
+-  disabled?: boolean;
+-}) {
++export function LiveCallButton({ onOpen, disabled }: { onOpen?: () => void; disabled?: boolean }) {
+   const { t } = useLingui();
+   if (!onOpen) return null;
+   return (
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,32 @@
+From 49747ce8e770b9a0ce0351c9b2bf6ce18b68f1cc Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 15:29:38 -0800
+Subject: [PATCH 28/33] Destructure the live call handler in the composer area
+
+---
+ apps/web/src/pages/shell/composer/chat-composer-area.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/web/src/pages/shell/composer/chat-composer-area.tsx b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+index ffac3e336..116c9eeca 100644
+--- a/apps/web/src/pages/shell/composer/chat-composer-area.tsx
++++ b/apps/web/src/pages/shell/composer/chat-composer-area.tsx
+@@ -39,6 +39,7 @@ export function ChatComposerArea({
+   mentionTargets,
+   agentSkills,
+   onSlashOpen,
++  onOpenLiveCall,
+   openSettings,
+   openChatSettings,
+   setPanel,
+@@ -68,7 +69,6 @@ export function ChatComposerArea({
+   mentionTargets: ComposerProps["mentionTargets"];
+   agentSkills: AgentSkillCatalogEntry[];
+   onSlashOpen: () => void;
+-  onOpenLiveCall?: () => void;
+   /** Opens the live voice call screen for the active bot; absent while calls are off. */
+   onOpenLiveCall?: () => void;
+   openSettings: (section: SettingsSection) => void;
+-- 
+2.39.5 (Apple Git-154)
+
