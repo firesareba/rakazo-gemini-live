@@ -1,7 +1,7 @@
 From ae948ab675a1297d93607f648f621779964bffc4 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 10:37:49 -0800
-Subject: [PATCH 03/12] Drive session stubs on listener registration
+Subject: [PATCH 03/14] Drive session stubs on listener registration
 
 The pre-flight fetch made listener attachment asynchronous, so the unit
 stubs now open and answer themselves once the session subscribes instead of

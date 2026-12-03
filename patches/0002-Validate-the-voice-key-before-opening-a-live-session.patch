@@ -1,7 +1,7 @@
 From 7588d41379198ea41c02a08ba93d4acf82654390 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 10:31:08 -0800
-Subject: [PATCH 02/12] Validate the voice key before opening a live session
+Subject: [PATCH 02/14] Validate the voice key before opening a live session
 
 The pre-flight check fails fast with a clear error on a rejected key and
 makes the rejection path testable offline; also awaits the async assertions

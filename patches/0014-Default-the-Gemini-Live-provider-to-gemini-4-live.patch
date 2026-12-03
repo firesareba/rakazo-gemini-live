@@ -1,0 +1,48 @@
+From 7700491c74c9184aa5e61fed69913afc6917ae5b Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 13:28:33 -0800
+Subject: [PATCH 14/14] Default the Gemini Live provider to gemini-4-live
+
+Google released Gemini 4 Live on the Live API as one model that replaces
+the 3.8 pair, so the provider now routes there by default and lists the
+older live models for compatibility.
+---
+ .../providers/voice/gemini-live/gemini-live-voice.test.ts   | 2 +-
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts    | 6 +++---
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+index 073ad729c..6844a76f7 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+@@ -80,7 +80,7 @@ describe("GeminiLiveVoiceProvider", () => {
+     const { session, socket } = stubbedSession();
+     await session.open();
+     const setup = JSON.parse(socket.sent[0]!).setup;
+-    expect(setup.model).toBe("models/gemini-3.1-flash-live-preview");
++    expect(setup.model).toBe("models/gemini-4-live");
+     expect(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
+       "Kore",
+     );
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index 39ea5a0ae..a6ecf2f09 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -19,11 +19,11 @@ import type { VoiceProviderDefinition } from "../../../voice/voice-provider-desc
+ 
+ export const GEMINI_LIVE_PROVIDER_ID = "gemini-live";
+ 
+-const DEFAULT_LIVE_MODEL = "gemini-3.1-flash-live-preview";
++const DEFAULT_LIVE_MODEL = "gemini-4-live";
+ const LIVE_MODELS: VoiceModelInfo[] = [
+-  { id: DEFAULT_LIVE_MODEL, label: "Gemini 3.1 Flash Live" },
++  { id: DEFAULT_LIVE_MODEL, label: "Gemini 4 Live" },
+   { id: "gemini-3.8-live", label: "Gemini 3.8 Live" },
+-  { id: "gemini-3.8-live-extended-thinking", label: "Gemini 3.8 Live Extended Thinking" },
++  { id: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live" },
+ ];
+ const LIVE_VOICES: VoiceInfo[] = [
+   { id: "Aoede", label: "Aoede" },
+-- 
+2.39.5 (Apple Git-154)
+
