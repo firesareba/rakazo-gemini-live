@@ -1,0 +1,26 @@
+From ba868ab7a15404bba803543734953e31c8b19c4a Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:19:38 -0800
+Subject: [PATCH 11/11] Default the audio mime type when parsing the live
+ sample rate
+
+---
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts        | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index b013b0fb9..39ea5a0ae 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -202,7 +202,7 @@ export class GeminiLiveSession implements LiveVoiceSession {
+         this.emit({
+           kind: "audio",
+           pcm: new Uint8Array(Buffer.from(inline.data, "base64")),
+-          sampleRate: parsePcmContentType(inline.mimeType ?? inline.mime_type)?.sampleRate ?? 24000,
++          sampleRate: parsePcmContentType(inline.mimeType ?? inline.mime_type ?? "")?.sampleRate ?? 24000,
+         });
+       }
+     }
+-- 
+2.39.5 (Apple Git-154)
+

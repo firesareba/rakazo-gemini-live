@@ -1,0 +1,88 @@
+From 7588d41379198ea41c02a08ba93d4acf82654390 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 10:31:08 -0800
+Subject: [PATCH 02/11] Validate the voice key before opening a live session
+
+The pre-flight check fails fast with a clear error on a rejected key and
+makes the rejection path testable offline; also awaits the async assertions
+in the provider unit tests.
+---
+ .../gemini-live/gemini-live-voice.test.ts     | 22 +++++++++++++++----
+ .../voice/gemini-live/gemini-live-voice.ts    |  6 +++++
+ 2 files changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+index 17319cfd7..a1b4091fd 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+@@ -1,8 +1,16 @@
+ import { EventEmitter } from "node:events";
+ import type { AdapterContext } from "@rakazo/adapter-kit";
+-import { describe, expect, it } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { GeminiLiveSession, GeminiLiveVoiceProvider } from "./gemini-live-voice.js";
+ 
++beforeEach(() => {
++  vi.stubGlobal("fetch", async () => Response.json({ models: [] }));
++});
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++});
++
+ class StubSocket extends EventEmitter {
+   readonly sent: string[] = [];
+   send(data: string): void {
+@@ -20,7 +28,7 @@ function stubbedSession() {
+ }
+ 
+ describe("GeminiLiveVoiceProvider", () => {
+-  it("declares the live capability and static voices", () => {
++  it("declares the live capability and static voices", async () => {
+     const provider = new GeminiLiveVoiceProvider();
+     expect(provider.describe().capabilities).toEqual({
+       catalog: true,
+@@ -28,8 +36,8 @@ describe("GeminiLiveVoiceProvider", () => {
+       transcribe: false,
+       live: true,
+     });
+-    expect(provider.listVoices("", {} as AdapterContext)).resolves.toHaveLength(9);
+-    expect(provider.listModels("", {} as AdapterContext)).resolves.toHaveLength(3);
++    await expect(provider.listVoices("", {} as AdapterContext)).resolves.toHaveLength(9);
++    await expect(provider.listModels("", {} as AdapterContext)).resolves.toHaveLength(3);
+   });
+ 
+   it("sends a setup frame with the selected voice and model on open", async () => {
+@@ -92,6 +100,12 @@ describe("GeminiLiveVoiceProvider", () => {
+     expect((await events.next()).done).toBe(true);
+   });
+ 
++  it("rejects the session when the key is refused", async () => {
++    vi.stubGlobal("fetch", async () => Response.json({ error: {} }, { status: 401 }));
++    const { session } = stubbedSession();
++    await expect(session.open()).rejects.toThrow("rejected the API key");
++  });
++
+   it("reports goAway as closing before the session ends", async () => {
+     const { session, socket } = stubbedSession();
+     const opening = session.open();
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index 7052a9609..0a0e59937 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -59,6 +59,12 @@ export class GeminiLiveSession implements LiveVoiceSession {
+   ) {}
+ 
+   async open(): Promise<void> {
++    const preflight = await fetch(`${MODELS_URL}?key=${encodeURIComponent(this.request.apiKey)}`, {
++      signal: this.request.signal,
++    });
++    if (!preflight.ok) {
++      throw new Error("Google rejected the API key. Check the Gemini API key in Voice settings.");
++    }
+     const socket = this.socketFactory(
+       `${LIVE_WS_URL}?key=${encodeURIComponent(this.request.apiKey)}`,
+     );
+-- 
+2.39.5 (Apple Git-154)
+

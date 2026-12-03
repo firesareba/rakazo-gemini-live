@@ -1,0 +1,63 @@
+From 31386a25f8f2221460fe971069bdebdc547636a5 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:17:33 -0800
+Subject: [PATCH 09/11] Clean lint findings in the live voice provider and
+ stubs
+
+---
+ .../src/providers/voice/gemini-live/gemini-live-voice.test.ts | 2 +-
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts      | 4 ++--
+ packages/adapters/src/voice/voice-conformance.test.ts         | 2 +-
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+index 6978d1e3a..073ad729c 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+@@ -8,7 +8,7 @@ class StubSocket extends EventEmitter {
+   readonly sent: string[] = [];
+   private opened = false;
+ 
+-  override on(event: string, listener: (...args: any[]) => void): this {
++  override on(event: string, listener: (...args: unknown[]) => void): this {
+     super.on(event, listener);
+     if (event === "open" && !this.opened) {
+       this.opened = true;
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index c931f1417..dd46991f9 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -43,7 +43,7 @@ const MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+ const INPUT_SAMPLE_RATE = 16000;
+ const OPEN_TIMEOUT_MS = 15_000;
+ 
+-type Socket = WebSocket & { on(event: string, listener: (...args: any[]) => void): void };
++type Socket = WebSocket;
+ type SocketFactory = (url: string) => Socket;
+ 
+ /** One live session: microphone frames up, model audio and transcripts back, until closed. */
+@@ -237,7 +237,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
+   }
+ 
+   /** A one-shot session: send one text turn and collect its spoken reply as a WAV clip. */
+-  async synthesize(request: VoiceSynthesizeRequest, context: AdapterContext): Promise<SpeechClip> {
++  async synthesize(request: VoiceSynthesizeRequest, _context: AdapterContext): Promise<SpeechClip> {
+     const session = new GeminiLiveSession(
+       { apiKey: request.apiKey, voiceId: request.voiceId, model: request.model },
+       this.socketFactory,
+diff --git a/packages/adapters/src/voice/voice-conformance.test.ts b/packages/adapters/src/voice/voice-conformance.test.ts
+index efe0d32bd..f854d2f91 100644
+--- a/packages/adapters/src/voice/voice-conformance.test.ts
++++ b/packages/adapters/src/voice/voice-conformance.test.ts
+@@ -121,7 +121,7 @@ class LiveStubSocket extends EventEmitter {
+   readonly sent: string[] = [];
+   private opened = false;
+ 
+-  override on(event: string, listener: (...args: any[]) => void): this {
++  override on(event: string, listener: (...args: unknown[]) => void): this {
+     super.on(event, listener);
+     if (event === "open" && !this.opened) {
+       this.opened = true;
+-- 
+2.39.5 (Apple Git-154)
+

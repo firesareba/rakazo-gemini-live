@@ -1,0 +1,60 @@
+From b407a20a8ac276d3e041fd78a2cdc2b39fe66112 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:18:44 -0800
+Subject: [PATCH 10/11] Type the live session frame handling without any casts
+
+---
+ .../voice/gemini-live/gemini-live-voice.ts    | 25 ++++++++++++++++---
+ 1 file changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index dd46991f9..b013b0fb9 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -160,7 +160,9 @@ export class GeminiLiveSession implements LiveVoiceSession {
+ 
+   private emit(event: LiveVoiceEvent): void {
+     this.pending.push(event);
+-    this.waiters.splice(0).forEach((wake) => wake());
++    this.waiters.splice(0).forEach((wake) => {
++      wake();
++    });
+   }
+ 
+   private finish(event: { reason?: string }): void {
+@@ -170,14 +172,29 @@ export class GeminiLiveSession implements LiveVoiceSession {
+   }
+ 
+   private handleMessage(raw: WebSocket.RawData): void {
+-    let message: any;
++    let message: unknown;
+     try {
+       message = JSON.parse(raw.toString());
+     } catch {
+       return;
+     }
+-    if (message.goAway) this.emit({ kind: "closing" });
+-    const content = message.serverContent;
++    const frame = message as {
++      goAway?: unknown;
++      serverContent?: {
++        modelTurn?: {
++          parts?: Array<{
++            inlineData?: { data?: string; mimeType?: string; mime_type?: string };
++            inline_data?: { data?: string; mimeType?: string; mime_type?: string };
++          }>;
++        };
++        inputTranscript?: unknown;
++        outputTranscript?: unknown;
++        interrupted?: boolean;
++        turnComplete?: boolean;
++      };
++    };
++    if (frame.goAway) this.emit({ kind: "closing" });
++    const content = frame.serverContent;
+     if (!content) return;
+     for (const part of content.modelTurn?.parts ?? []) {
+       const inline = part.inlineData ?? part.inline_data;
+-- 
+2.39.5 (Apple Git-154)
+

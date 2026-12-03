@@ -1,0 +1,88 @@
+From 86da79bc5a5f4bdf52d6a6a45988fdfc323a290d Mon Sep 17 00:00:00 2001
+From: firesareba <firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:52:10 +0000
+Subject: [PATCH 06/11] Apply Biome formatting to the changed voice files
+
+---
+ packages/adapter-kit/src/interfaces.ts                     | 5 +----
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts   | 7 +++++--
+ packages/adapters/src/voice/voice-conformance.test.ts      | 2 +-
+ packages/adapters/src/voice/voice-providers.ts             | 2 +-
+ 4 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/packages/adapter-kit/src/interfaces.ts b/packages/adapter-kit/src/interfaces.ts
+index 0f5499f42..42eb1028f 100644
+--- a/packages/adapter-kit/src/interfaces.ts
++++ b/packages/adapter-kit/src/interfaces.ts
+@@ -759,10 +759,7 @@ export interface VoiceProvider {
+    * replaces recognition and synthesis with one bidirectional audio connection, so it is
+    * separate from synthesize and transcribe.
+    */
+-  openLive?(
+-    request: LiveVoiceRequest,
+-    context: AdapterContext,
+-  ): Promise<LiveVoiceSession>;
++  openLive?(request: LiveVoiceRequest, context: AdapterContext): Promise<LiveVoiceSession>;
+ }
+ 
+ /** Settings for a live voice session: key, voice and model from the generic connection. */
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index 0a0e59937..c931f1417 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -1,4 +1,3 @@
+-import WebSocket from "ws";
+ import type {
+   AdapterContext,
+   AdapterDescriptor,
+@@ -14,6 +13,7 @@ import type {
+   VoiceSynthesizeRequest,
+   VoiceVerifyResult,
+ } from "@rakazo/adapter-kit";
++import WebSocket from "ws";
+ import { parsePcmContentType, pcmToWav } from "../../../voice/pcm-wav.js";
+ import type { VoiceProviderDefinition } from "../../../voice/voice-provider-descriptor.js";
+ 
+@@ -74,7 +74,10 @@ export class GeminiLiveSession implements LiveVoiceSession {
+     socket.on("close", () => this.finish({}));
+     this.request.signal?.addEventListener("abort", () => this.close(), { once: true });
+     await new Promise<void>((resolve, reject) => {
+-      const timer = setTimeout(() => reject(new Error("The voice session did not connect in time.")), OPEN_TIMEOUT_MS);
++      const timer = setTimeout(
++        () => reject(new Error("The voice session did not connect in time.")),
++        OPEN_TIMEOUT_MS,
++      );
+       socket.on("open", () => {
+         clearTimeout(timer);
+         const generationConfig: Record<string, unknown> = {
+diff --git a/packages/adapters/src/voice/voice-conformance.test.ts b/packages/adapters/src/voice/voice-conformance.test.ts
+index 32a79d225..efe0d32bd 100644
+--- a/packages/adapters/src/voice/voice-conformance.test.ts
++++ b/packages/adapters/src/voice/voice-conformance.test.ts
+@@ -4,9 +4,9 @@ import type { VoiceProvider } from "@rakazo/adapter-kit";
+ import { VoiceCatalogEntrySchema } from "@rakazo/contracts";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { CartesiaVoiceProvider } from "../providers/voice/cartesia/cartesia-voice.js";
+-import { GeminiLiveVoiceProvider } from "../providers/voice/gemini-live/gemini-live-voice.js";
+ import { ElevenLabsVoiceProvider } from "../providers/voice/elevenlabs/elevenlabs-voice.js";
+ import { FishAudioVoiceProvider } from "../providers/voice/fish-audio/fish-audio-voice.js";
++import { GeminiLiveVoiceProvider } from "../providers/voice/gemini-live/gemini-live-voice.js";
+ import type { SayRunner } from "../providers/voice/macos/macos-voice.js";
+ import { MacOsVoiceProvider } from "../providers/voice/macos/macos-voice.js";
+ import { OpenAIVoiceProvider } from "../providers/voice/openai/openai-voice.js";
+diff --git a/packages/adapters/src/voice/voice-providers.ts b/packages/adapters/src/voice/voice-providers.ts
+index a7eae862f..903c3a0c5 100644
+--- a/packages/adapters/src/voice/voice-providers.ts
++++ b/packages/adapters/src/voice/voice-providers.ts
+@@ -1,7 +1,7 @@
+ import { cartesiaVoice } from "../providers/voice/cartesia/cartesia-voice.js";
+-import { geminiLiveVoice } from "../providers/voice/gemini-live/gemini-live-voice.js";
+ import { elevenlabsVoice } from "../providers/voice/elevenlabs/elevenlabs-voice.js";
+ import { fishAudioVoice } from "../providers/voice/fish-audio/fish-audio-voice.js";
++import { geminiLiveVoice } from "../providers/voice/gemini-live/gemini-live-voice.js";
+ import { macOsVoice } from "../providers/voice/macos/macos-voice.js";
+ import { openaiVoice } from "../providers/voice/openai/openai-voice.js";
+ import { openAiCompatibleVoice } from "../providers/voice/openai-compatible/openai-compatible-voice.js";
+-- 
+2.39.5 (Apple Git-154)
+

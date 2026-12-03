@@ -1,0 +1,32 @@
+From ea0b36e7b21edf1694cad8ffd1b5766854410062 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:34:46 -0800
+Subject: [PATCH 08/11] Add Gemini Live to the hosted voice catalog expectation
+
+---
+ packages/adapters/src/voice/voice-factory.test.ts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/packages/adapters/src/voice/voice-factory.test.ts b/packages/adapters/src/voice/voice-factory.test.ts
+index cfe7b0fce..02758a90c 100644
+--- a/packages/adapters/src/voice/voice-factory.test.ts
++++ b/packages/adapters/src/voice/voice-factory.test.ts
+@@ -54,6 +54,7 @@ describe("createVoiceProvider", () => {
+       "xai",
+       "openrouter",
+       "openai-compatible",
++      "gemini-live",
+     ]);
+     expect(listVoiceCatalog().map((entry) => entry.id)).toEqual([
+       "elevenlabs",
+@@ -62,6 +63,7 @@ describe("createVoiceProvider", () => {
+       "fish-audio",
+       "xai",
+       "openrouter",
++      "gemini-live",
+     ]);
+     expect(createVoiceProvider("elevenlabs").describe().id).toBe("elevenlabs");
+     expect(createVoiceProvider("openai").describe().capabilities.transcribe).toBe(true);
+-- 
+2.39.5 (Apple Git-154)
+
