@@ -60,10 +60,19 @@ output or git.
 ```bash
 cd <rakazo install dir>
 mv .env.pre-gemini-live .env
+mv docker-compose.images.yml.pre-gemini-live docker-compose.images.yml
 docker compose --env-file .env -f docker-compose.images.yml up -d
 ```
 
 That restores the published image tag; nothing else was changed.
+
+## Plain HTTP connectors
+
+The patch also honors `MCP_ALLOW_HTTP=true` (set by the installer): plain HTTP MCP and
+connector URLs are accepted on any host, private or public. Without it the originalHTTPS
+The patch also honors `MCP_ALLOW_HTTP=true` (set by the installer): plain HTTP MCP and
+connector URLs are accepted on any host, private or public. Without it the original
+HTTPS refusals apply unchanged. Delete the line from `.env` to restore them.
 
 ## Re-run / update
 

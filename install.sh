@@ -44,6 +44,26 @@ docker build \
 cp "$RAKAZO_DIR/.env" "$RAKAZO_DIR/.env.pre-gemini-live"
 sed -i'' "s|^RAKAZO_IMAGE_TAG=.*|RAKAZO_IMAGE_TAG=$IMAGE_TAG|" "$RAKAZO_DIR/.env"
 
+# 4b. Make sure the compose file passes the HTTP connector escape through. An existing
+# install was written by the upstream installer, so the key may be missing there.
+if ! grep -q "MCP_ALLOW_HTTP:" "$RAKAZO_DIR/docker-compose.images.yml"; then
+  cp "$RAKAZO_DIR/docker-compose.images.yml" "$RAKAZO_DIR/docker-compose.images.yml.pre-gemini-live"
+  python3 - "$RAKAZO_DIR/docker-compose.images.yml" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+open(path, "w").write(text.replace(
+    "  MCP_ALLOW_PRIVATE_ENDPOINT:\n",
+    "  MCP_ALLOW_PRIVATE_ENDPOINT:\n  MCP_ALLOW_HTTP:\n",
+    1,
+))
+PYEOF
+fi
+if ! grep -q "^MCP_ALLOW_HTTP=" "$RAKAZO_DIR/.env"; then
+  echo "MCP_ALLOW_HTTP=true" >> "$RAKAZO_DIR/.env"
+  echo "Enabled MCP_ALLOW_HTTP so plain HTTP MCP and connector URLs are accepted."
+fi
+
 # 5. Recreate the stack, using local images only for the built tag.
 docker compose --env-file "$RAKAZO_DIR/.env" -f "$RAKAZO_DIR/docker-compose.images.yml" \
   up -d --pull never

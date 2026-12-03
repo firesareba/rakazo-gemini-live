@@ -1,7 +1,7 @@
 From 86da79bc5a5f4bdf52d6a6a45988fdfc323a290d Mon Sep 17 00:00:00 2001
 From: firesareba <firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 18:52:10 +0000
-Subject: [PATCH 06/11] Apply Biome formatting to the changed voice files
+Subject: [PATCH 06/12] Apply Biome formatting to the changed voice files
 
 ---
  packages/adapter-kit/src/interfaces.ts                     | 5 +----

@@ -1,0 +1,368 @@
+From 5cfce9bb929cda844318bf4034c25bf6e581b51d Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:52:08 -0800
+Subject: [PATCH 12/12] Accept plain HTTP MCP and connector URLs when the
+ operator opts in
+
+Adds a deployment-owner escape (MCP_ALLOW_HTTP) that permits plain HTTP MCP
+connector URLs on any host, private or public. It implies the private-endpoint
+escape for URL resolution, and the existing refusals stay exact without it.
+Compose examples and the env example document the setting.
+---
+ apps/api/src/env.test.ts                      |  6 ++++
+ apps/api/src/env.ts                           |  3 ++
+ apps/api/src/router.ts                        |  2 ++
+ infra/compose/.env.images.example             |  3 ++
+ infra/compose/docker-compose.images.yml       |  1 +
+ infra/compose/docker-compose.prod.yml         |  1 +
+ infra/compose/docker-compose.standalone.yml   |  2 ++
+ infra/compose/docker-compose.yml              |  1 +
+ .../adapters/src/bots/own-bot-settings.ts     |  1 +
+ packages/adapters/src/mcp/mcp-server-tool.ts  |  1 +
+ packages/adapters/src/mcp/mcp-transport.ts    |  5 +++-
+ packages/adapters/src/mcp/remote-mcp.test.ts  | 17 +++++++++++
+ packages/adapters/src/mcp/remote-mcp.ts       | 29 ++++++++++++++-----
+ .../adapters/src/runs/assembly/run-runtime.ts |  3 ++
+ .../src/runs/executor/executor-deps.ts        |  2 ++
+ 15 files changed, 69 insertions(+), 8 deletions(-)
+
+diff --git a/apps/api/src/env.test.ts b/apps/api/src/env.test.ts
+index f1733695d..409384048 100644
+--- a/apps/api/src/env.test.ts
++++ b/apps/api/src/env.test.ts
+@@ -384,6 +384,12 @@ describe("loadEnv", () => {
+       false,
+     );
+   });
++
++  it("defaults the plain HTTP MCP escape to off", () => {
++    expect(loadEnv(base).mcpAllowHttp).toBe(false);
++    expect(loadEnv({ ...base, MCP_ALLOW_HTTP: "true" }).mcpAllowHttp).toBe(true);
++    expect(loadEnv({ ...base, MCP_ALLOW_HTTP: "1" }).mcpAllowHttp).toBe(false);
++  });
+ });
+ 
+ describe("OIDC environment", () => {
+diff --git a/apps/api/src/env.ts b/apps/api/src/env.ts
+index f58211a0c..ad722376c 100644
+--- a/apps/api/src/env.ts
++++ b/apps/api/src/env.ts
+@@ -179,6 +179,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
+   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
+   /** Deployment-owner escape for remote MCP on RFC1918 / Docker-network hosts. */
+   mcpAllowPrivateEndpoint: boolean;
++  /** Deployment-owner escape accepting plain HTTP MCP URLs on any host. */
++  mcpAllowHttp: boolean;
+   port: number;
+   gitSha: string | undefined;
+   /** Oldest client build per kind the API still serves (RAKAZO_MIN_CLIENT_BUILD). */
+@@ -407,6 +409,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+       .filter(Boolean),
+     mcpStdio: mcpStdioOptionsFromEnv(source),
+     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
++    mcpAllowHttp: source.MCP_ALLOW_HTTP === "true",
+     port: Number(source.API_PORT ?? 3100),
+     gitSha: optional(source.GIT_SHA) ?? optional(source.RAKAZO_GIT_SHA),
+     minimumClientBuilds: parseMinimumClientBuilds(source.RAKAZO_MIN_CLIENT_BUILD),
+diff --git a/apps/api/src/router.ts b/apps/api/src/router.ts
+index 0224e4e5d..c30807ec1 100644
+--- a/apps/api/src/router.ts
++++ b/apps/api/src/router.ts
+@@ -196,6 +196,7 @@ export interface RouterDeps {
+     gitSha?: string;
+     integrationsCatalogUrl?: string;
+     mcpAllowPrivateEndpoint?: boolean;
++    mcpAllowHttp?: boolean;
+     desktopHostChoiceEnabled?: boolean;
+     computerSettingsEnabled?: boolean;
+     /** The apps this deployment registered with computer providers, so accounts sign in to them. */
+@@ -273,6 +274,7 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
+     gitSha: env.gitSha,
+     integrationsCatalogUrl: env.integrationsCatalogUrl,
+     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
++    mcpAllowHttp: env.mcpAllowHttp,
+     desktopHostChoiceEnabled: Boolean(env.desktopStackToken),
+     computerSettingsEnabled: env.computerSettingsEnabled,
+     computerSignInClients: computerProviderRegistry.flatMap(
+diff --git a/infra/compose/.env.images.example b/infra/compose/.env.images.example
+index 1785265f3..f60c414ec 100644
+--- a/infra/compose/.env.images.example
++++ b/infra/compose/.env.images.example
+@@ -200,6 +200,9 @@ RAKAZO_LOCAL_PROMPT_CACHE=
+ # Loopback / LAN / Docker-network MCP servers, API connectors, and OpenAI-compatible
+ # model and speech servers for every user. No app account bypasses this policy. Leave unset on public installs.
+ # MCP_ALLOW_PRIVATE_ENDPOINT=true
++# Plain HTTP MCP and connector URLs on any host, private or public, for every user.
++# Implies the escape above: no app account bypasses this policy. Leave unset on public installs.
++# MCP_ALLOW_HTTP=true
+ # External credential providers for website logins. Unset hides the feature; see
+ # docs/external-credentials.md before setting it.
+ # RAKAZO_CREDENTIAL_PROVIDER_ORIGINS=
+diff --git a/infra/compose/docker-compose.images.yml b/infra/compose/docker-compose.images.yml
+index cd207715e..6ab80e201 100644
+--- a/infra/compose/docker-compose.images.yml
++++ b/infra/compose/docker-compose.images.yml
+@@ -328,6 +328,7 @@ x-app-environment: &app-environment # Runtime
+   MCP_MAX_PAGES:
+   MCP_PACKAGES_DIR:
+   MCP_ALLOW_PRIVATE_ENDPOINT:
++  MCP_ALLOW_HTTP:
+   # Messaging (outbound delivery runs in the worker)
+   MESSAGING_OPEN_SIGNUP:
+   SENDBLUE_API_KEY_ID:
+diff --git a/infra/compose/docker-compose.prod.yml b/infra/compose/docker-compose.prod.yml
+index d4fac78ff..f5072583b 100644
+--- a/infra/compose/docker-compose.prod.yml
++++ b/infra/compose/docker-compose.prod.yml
+@@ -327,6 +327,7 @@ x-app-environment: &app-environment # Runtime
+   MCP_MAX_PAGES:
+   MCP_PACKAGES_DIR:
+   MCP_ALLOW_PRIVATE_ENDPOINT:
++  MCP_ALLOW_HTTP:
+   # Messaging (outbound delivery runs in the worker)
+   MESSAGING_OPEN_SIGNUP:
+   SENDBLUE_API_KEY_ID:
+diff --git a/infra/compose/docker-compose.standalone.yml b/infra/compose/docker-compose.standalone.yml
+index 468ca7671..718957c97 100644
+--- a/infra/compose/docker-compose.standalone.yml
++++ b/infra/compose/docker-compose.standalone.yml
+@@ -484,6 +484,7 @@ services:
+       MCP_MAX_PAGES:
+       MCP_PACKAGES_DIR:
+       MCP_ALLOW_PRIVATE_ENDPOINT:
++      MCP_ALLOW_HTTP:
+       MESSAGING_OPEN_SIGNUP:
+       SENDBLUE_API_KEY_ID:
+       SENDBLUE_API_SECRET:
+@@ -938,6 +939,7 @@ services:
+       MCP_MAX_PAGES:
+       MCP_PACKAGES_DIR:
+       MCP_ALLOW_PRIVATE_ENDPOINT:
++      MCP_ALLOW_HTTP:
+       MESSAGING_OPEN_SIGNUP:
+       SENDBLUE_API_KEY_ID:
+       SENDBLUE_API_SECRET:
+diff --git a/infra/compose/docker-compose.yml b/infra/compose/docker-compose.yml
+index 54d8125be..5b65c1079 100644
+--- a/infra/compose/docker-compose.yml
++++ b/infra/compose/docker-compose.yml
+@@ -318,6 +318,7 @@ x-app-environment: &app-environment # Runtime
+   MCP_MAX_PAGES:
+   MCP_PACKAGES_DIR:
+   MCP_ALLOW_PRIVATE_ENDPOINT:
++  MCP_ALLOW_HTTP:
+   # Messaging (outbound delivery runs in the worker)
+   MESSAGING_OPEN_SIGNUP:
+   SENDBLUE_API_KEY_ID:
+diff --git a/packages/adapters/src/bots/own-bot-settings.ts b/packages/adapters/src/bots/own-bot-settings.ts
+index 4d28a45a1..e81204bb2 100644
+--- a/packages/adapters/src/bots/own-bot-settings.ts
++++ b/packages/adapters/src/bots/own-bot-settings.ts
+@@ -175,6 +175,7 @@ export async function listDefaultVoices(
+     prisma: PrismaClient;
+     secretStore: Pick<SecretStore, "load" | "put" | "delete" | "isRemote">;
+     mcpAllowPrivateEndpoint?: boolean;
++    mcpAllowHttp?: boolean;
+   },
+   scope: Pick<Actor, "userId" | "spaceId">,
+   context: AdapterContext,
+diff --git a/packages/adapters/src/mcp/mcp-server-tool.ts b/packages/adapters/src/mcp/mcp-server-tool.ts
+index af13febc5..7d504ac96 100644
+--- a/packages/adapters/src/mcp/mcp-server-tool.ts
++++ b/packages/adapters/src/mcp/mcp-server-tool.ts
+@@ -149,6 +149,7 @@ export async function addMcpServerFromTool(
+   try {
+     await assertSafeRemoteUrl(parsed.endpoint, deps.secretHttp?.resolveHostname, {
+       allowPrivateEndpoint: deps.mcpAllowPrivateEndpoint === true,
++      allowHttp: deps.mcpAllowHttp === true,
+     });
+     assertNoMcpEndpointCredential(parsed.endpoint);
+   } catch (error) {
+diff --git a/packages/adapters/src/mcp/mcp-transport.ts b/packages/adapters/src/mcp/mcp-transport.ts
+index 28a48fa7f..23bc9192a 100644
+--- a/packages/adapters/src/mcp/mcp-transport.ts
++++ b/packages/adapters/src/mcp/mcp-transport.ts
+@@ -47,6 +47,8 @@ export interface McpUrlPolicy {
+   allowLocalHttpCredentials?: boolean;
+   /** Permit RFC1918 / Docker-network hosts when the operator enabled the escape. */
+   allowPrivateEndpoint?: boolean;
++  /** Permit plain HTTP to any host, private or public, when the operator enabled the escape. */
++  allowHttp?: boolean;
+   /** Hosts allowed after redirects (redirects are rejected by default). */
+   allowedHosts?: readonly string[];
+ }
+@@ -164,7 +166,8 @@ function validateUrl(raw: string | URL, policy: McpUrlPolicy = {}): URL {
+   if (
+     url.protocol !== "https:" &&
+     !(url.protocol === "http:" && policy.allowHttpLocalhost === true && local) &&
+-    !(url.protocol === "http:" && policy.allowPrivateEndpoint === true)
++    !(url.protocol === "http:" && policy.allowPrivateEndpoint === true) &&
++    !(url.protocol === "http:" && policy.allowHttp === true)
+   ) {
+     throw new Error("MCP remote URL must use HTTPS");
+   }
+diff --git a/packages/adapters/src/mcp/remote-mcp.test.ts b/packages/adapters/src/mcp/remote-mcp.test.ts
+index d19cb5c7b..de21d239d 100644
+--- a/packages/adapters/src/mcp/remote-mcp.test.ts
++++ b/packages/adapters/src/mcp/remote-mcp.test.ts
+@@ -40,6 +40,23 @@ describe("remote MCP URL policy", () => {
+     ).resolves.toEqual(new URL("https://connectors.example.test/mcp"));
+   });
+ 
++  it("accepts plain HTTP on private and public hosts when the HTTP escape is on", async () => {
++    for (const raw of [
++      "http://192.168.1.20:3927/mcp",
++      "http://10.0.0.8/mcp",
++      "http://localhost:3927/mcp",
++      "http://203.0.113.10/mcp",
++      "http://mcp.internal/mcp",
++    ]) {
++      await expect(
++        assertSafeRemoteUrl(raw, publicResolver, { allowHttp: true }),
++      ).resolves.toBeInstanceOf(URL);
++    }
++    await expect(assertSafeRemoteUrl("http://203.0.113.10/mcp", publicResolver)).rejects.toThrow(
++      /^Connector URL must use HTTPS$/,
++    );
++  });
++
+   it("blocks private hosts by default", async () => {
+     await expect(assertSafeRemoteUrl("https://10.0.0.8/mcp", publicResolver)).rejects.toThrow(
+       "Connector URL targets a private host. Set MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker to allow it.",
+diff --git a/packages/adapters/src/mcp/remote-mcp.ts b/packages/adapters/src/mcp/remote-mcp.ts
+index 683f85d16..8c9547b96 100644
+--- a/packages/adapters/src/mcp/remote-mcp.ts
++++ b/packages/adapters/src/mcp/remote-mcp.ts
+@@ -73,6 +73,8 @@ export { limitRemoteMcpPayload };
+ export interface RemoteUrlPolicy {
+   /** Deployment-owner escape for loopback / LAN / Docker-network endpoints. Default off. */
+   allowPrivateEndpoint?: boolean;
++  /** Deployment-owner escape accepting plain HTTP on any host. Default off. */
++  allowHttp?: boolean;
+ }
+ 
+ export interface RemoteTransportDependencies {
+@@ -287,7 +289,10 @@ async function withRemoteMcpClient<T>(
+   run: McpRun<T>,
+   deadlineMs: number | null,
+ ): Promise<T> {
+-  const policy = { allowPrivateEndpoint: options.allowPrivateEndpoint };
++  const policy = {
++    allowPrivateEndpoint: options.allowPrivateEndpoint,
++    allowHttp: options.allowHttp,
++  };
+   const endpoint = await assertSafeRemoteUrl(
+     options.endpoint,
+     options.resolveHostname ?? resolveHostname,
+@@ -485,7 +490,10 @@ export class RemoteMcpSessionCache {
+   }
+ 
+   private async connectSession(key: string, options: RemoteMcpOptions): Promise<ScopedMcpSession> {
+-    const policy = { allowPrivateEndpoint: options.allowPrivateEndpoint };
++    const policy = {
++      allowPrivateEndpoint: options.allowPrivateEndpoint,
++      allowHttp: options.allowHttp,
++    };
+     const endpoint = await assertSafeRemoteUrl(
+       options.endpoint,
+       options.resolveHostname ?? resolveHostname,
+@@ -631,6 +639,9 @@ async function inspectSafeRemoteUrl(
+     throw egressRefused(hostname, new ConnectionSetupError("Connector URL targets a private host"));
+   // Loopback is a private endpoint too: only the private-endpoint escape reaches it.
+   const allowPrivate = policy.allowPrivateEndpoint === true;
++  // The HTTP escape accepts plain HTTP on any host; private hosts still need the private
++  // endpoint escape, which the hint names as the setting that surely lifts that refusal.
++  const allowHttp = policy.allowHttp === true;
+   const privateHost = isPrivateRemoteMcpHostname(hostname);
+   const literal = literalAddresses(hostname);
+   // Name the setting only where it surely lifts the refusal: link-local stays blocked with it on,
+@@ -642,12 +653,12 @@ async function inspectSafeRemoteUrl(
+     privateHost && settingLifts
+       ? " Set MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker to allow it."
+       : "";
+-  if (url.protocol === "http:" && !allowPrivate) {
++  if (url.protocol === "http:" && !allowPrivate && !allowHttp) {
+     throw new ConnectionSetupError(
+       settingHint ? `Connector URL must use HTTPS.${settingHint}` : "Connector URL must use HTTPS",
+     );
+   }
+-  if (privateHost && !allowPrivate) {
++  if (privateHost && !allowPrivate && !allowHttp) {
+     throw egressRefused(
+       hostname,
+       new ConnectionSetupError(
+@@ -664,7 +675,11 @@ async function inspectSafeRemoteUrl(
+   } catch (error) {
+     throw egressRefused(hostname, error);
+   }
+-  if (url.protocol === "http:" && addresses.some((entry) => !isNonPublicAddress(entry.address))) {
++  if (
++    url.protocol === "http:" &&
++    !allowHttp &&
++    addresses.some((entry) => !isNonPublicAddress(entry.address))
++  ) {
+     throw new ConnectionSetupError("Connector URL must use HTTPS");
+   }
+   return { url, addresses };
+@@ -890,7 +905,7 @@ function assertSafeRemoteAddresses(
+ ): void {
+   // Loopback stays allowed under the deployment owner's private-endpoint escape.
+   if (
+-    policy.allowPrivateEndpoint === true &&
++    (policy.allowPrivateEndpoint === true || policy.allowHttp === true) &&
+     isLocalhostOrLoopbackIp(hostname.replace(/^\[|\]$/g, ""))
+   ) {
+     assertLoopbackAddresses(addresses);
+@@ -915,7 +930,7 @@ function assertLoopbackAddresses(addresses: ResolvedAddress[]): void {
+ }
+ 
+ function assertAllowedAddresses(addresses: ResolvedAddress[], policy: RemoteUrlPolicy): void {
+-  if (policy.allowPrivateEndpoint === true) {
++  if (policy.allowPrivateEndpoint === true || policy.allowHttp === true) {
+     assertUnmixedAddresses(addresses);
+     return;
+   }
+diff --git a/packages/adapters/src/runs/assembly/run-runtime.ts b/packages/adapters/src/runs/assembly/run-runtime.ts
+index b65aa33d1..67d8b16a7 100644
+--- a/packages/adapters/src/runs/assembly/run-runtime.ts
++++ b/packages/adapters/src/runs/assembly/run-runtime.ts
+@@ -106,6 +106,7 @@ export interface RunRuntimeEnv extends PipedreamEnvironmentValues, DigitalOceanE
+   mcpStdioAllowedCommands: string[];
+   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
+   mcpAllowPrivateEndpoint: boolean;
++  mcpAllowHttp: boolean;
+   deploymentLabs: LabFeature[];
+   phoneCallsEnabled: boolean;
+   phoneCallRingSeconds: number;
+@@ -142,6 +143,7 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
+       .filter(Boolean),
+     mcpStdio: mcpStdioOptionsFromEnv(source),
+     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
++    mcpAllowHttp: source.MCP_ALLOW_HTTP === "true",
+     pipedreamClientId: source.PIPEDREAM_CLIENT_ID,
+     pipedreamClientSecret: source.PIPEDREAM_CLIENT_SECRET,
+     pipedreamProjectId: source.PIPEDREAM_PROJECT_ID,
+@@ -357,6 +359,7 @@ export function createRunRuntime(
+       process.env.TYPESAFE_API_KEY ?? "",
+     ].filter(Boolean),
+     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
++    mcpAllowHttp: env.mcpAllowHttp,
+     deploymentModelKey: env.deploymentModelKey,
+     deploymentModelConfigured: env.deploymentModelConfigured,
+     dataDir: env.dataDir,
+diff --git a/packages/adapters/src/runs/executor/executor-deps.ts b/packages/adapters/src/runs/executor/executor-deps.ts
+index 833fc950f..b9939963e 100644
+--- a/packages/adapters/src/runs/executor/executor-deps.ts
++++ b/packages/adapters/src/runs/executor/executor-deps.ts
+@@ -96,6 +96,8 @@ export interface ExecutorDeps {
+   secretHttp?: RemoteTransportDependencies;
+   /** Allow RFC1918 / Docker-network MCP URLs when the operator enabled the escape. */
+   mcpAllowPrivateEndpoint?: boolean;
++  /** Accept plain HTTP MCP URLs on any host when the operator enabled the escape. */
++  mcpAllowHttp?: boolean;
+   /** Remote cloud coding agents. Null/omit means tools stay uninjected. */
+   cloudAgent?: CloudAgentConnection | null;
+   /** Environments users connected themselves; a run uses its user's before the deployment's. */
+-- 
+2.39.5 (Apple Git-154)
+
