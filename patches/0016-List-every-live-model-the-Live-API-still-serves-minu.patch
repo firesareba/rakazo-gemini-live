@@ -1,0 +1,43 @@
+From ac6762f09fb6daae9dbfa1e3ac823528ec53e82e Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 14:28:43 -0800
+Subject: [PATCH 16/16] List every live model the Live API still serves, minus
+ translate and transcribe
+
+Google's deprecations page shows the 3.1 Flash Live and 2.5 native audio
+dialog models still served, the 2.5 preview until March 31, 2027, so the
+catalog lists all five, with gemini-4-live as the default.
+---
+ .../src/providers/voice/gemini-live/gemini-live-voice.test.ts   | 2 +-
+ .../src/providers/voice/gemini-live/gemini-live-voice.ts        | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+index 6844a76f7..ce3cb6040 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.test.ts
+@@ -73,7 +73,7 @@ describe("GeminiLiveVoiceProvider", () => {
+       live: true,
+     });
+     await expect(provider.listVoices("", {} as AdapterContext)).resolves.toHaveLength(9);
+-    await expect(provider.listModels("", {} as AdapterContext)).resolves.toHaveLength(3);
++    await expect(provider.listModels("", {} as AdapterContext)).resolves.toHaveLength(5);
+   });
+ 
+   it("sends a setup frame with the selected voice and model on open", async () => {
+diff --git a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+index 571e73991..2d36f1955 100644
+--- a/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
++++ b/packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts
+@@ -24,6 +24,8 @@ const LIVE_MODELS: VoiceModelInfo[] = [
+   { id: DEFAULT_LIVE_MODEL, label: "Gemini 4 Live" },
+   { id: "gemini-3.8-live", label: "Gemini 3.8 Live" },
+   { id: "gemini-3.8-live-extended-thinking", label: "Gemini 3.8 Live Extended Thinking" },
++  { id: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live" },
++  { id: "gemini-2.5-flash-native-audio-preview-12-2025", label: "Gemini 2.5 Flash Native Audio Dialog" },
+ ];
+ const LIVE_VOICES: VoiceInfo[] = [
+   { id: "Aoede", label: "Aoede" },
+-- 
+2.39.5 (Apple Git-154)
+

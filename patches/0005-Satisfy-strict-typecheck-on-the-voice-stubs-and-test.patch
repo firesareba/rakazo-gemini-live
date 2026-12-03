@@ -1,7 +1,7 @@
 From 008a0a69fa752c921b61360e546f2b1499f58efa Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 10:49:21 -0800
-Subject: [PATCH 05/15] Satisfy strict typecheck on the voice stubs and tests
+Subject: [PATCH 05/16] Satisfy strict typecheck on the voice stubs and tests
 
 ---
  .../providers/voice/gemini-live/gemini-live-voice.test.ts | 8 ++++----

@@ -1,7 +1,7 @@
 From a33fca8f2128d77369eae3734c869c394693e448 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 10:07:08 -0800
-Subject: [PATCH 01/15] Add a Gemini Live voice provider for duplex voice calls
+Subject: [PATCH 01/16] Add a Gemini Live voice provider for duplex voice calls
 
 Adds a live capability to the voice contracts, a Gemini Live provider that
 opens bidirectional audio sessions over the official Live WebSocket protocol,

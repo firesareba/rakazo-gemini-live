@@ -1,7 +1,7 @@
 From 29191a4beeb87306f5b1b3dcca1ff2ef8fd6d482 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:32:57 -0800
-Subject: [PATCH 07/15] Import LiveVoiceSession in the voice provider interface
+Subject: [PATCH 07/16] Import LiveVoiceSession in the voice provider interface
 
 ---
  packages/adapter-kit/src/interfaces.ts | 1 +
