@@ -1,0 +1,639 @@
+From beb53c00f58fafa0ab1922276fca9da8c911feb9 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:22:22 -0800
+Subject: [PATCH 38/41] Add the live voice handoff plan documents
+
+Five markdowns covering the architecture, the mobile native plan with its
+known gaps, the testing split between simulator and device, the operations
+loop, and the PR gate with the five-layer security audit the owner requires.
+---
+ LIVE-VOICE/ARCHITECTURE.md | 144 +++++++++++++++++++++++++++++++++++++
+ LIVE-VOICE/MOBILE-PLAN.md  | 129 +++++++++++++++++++++++++++++++++
+ LIVE-VOICE/OPERATIONS.md   |  95 ++++++++++++++++++++++++
+ LIVE-VOICE/PR-GATE.md      |  59 +++++++++++++++
+ LIVE-VOICE/README.md       |  71 ++++++++++++++++++
+ LIVE-VOICE/TESTING.md      |  73 +++++++++++++++++++
+ 6 files changed, 571 insertions(+)
+ create mode 100644 LIVE-VOICE/ARCHITECTURE.md
+ create mode 100644 LIVE-VOICE/MOBILE-PLAN.md
+ create mode 100644 LIVE-VOICE/OPERATIONS.md
+ create mode 100644 LIVE-VOICE/PR-GATE.md
+ create mode 100644 LIVE-VOICE/README.md
+ create mode 100644 LIVE-VOICE/TESTING.md
+
+diff --git a/LIVE-VOICE/ARCHITECTURE.md b/LIVE-VOICE/ARCHITECTURE.md
+new file mode 100644
+index 000000000..8cb907a12
+--- /dev/null
++++ b/LIVE-VOICE/ARCHITECTURE.md
+@@ -0,0 +1,144 @@
++# Live Voice Architecture
++
++## The core idea
++
++A **live voice session belongs to a call, not to a socket**. The server opens one Gemini Live
++session per call (when the call is answered), owns its lifecycle, persists its transcripts
++into the thread, and fans audio/transcript frames out to whatever pipes are attached.
++Clients are thin: they open a pipe (stream audio up, receive audio down) or use the
++turn-based routes, and they share the one session.
++
++```
++                    ┌──────────────────────────── server ────────────────────────────┐
++                    │                                                               │
++ mobile pipe ─────► │  /api/voice/live WS ──► attachLivePipe ──┐                       │
++ (native, plan C)  │                                          │                       │
++ browser pipe ───► │  same route (built) ───────────────────► LiveCallSession (registry│
++                    │                                          │  keyed by callId)    │
++ turn client ─────► │  /api/voice/transcribe + /api/voice/     │                       │
++ (mobile app today)│  speak ──► runLiveTurn (same session) ───┤                      │
++                    │                                          ▼                       │
++                    │   pump() — the ONLY consumer of session.events()               │
++                    │     ├─ audio frames ──────► every attached pipe                 │
++                    │     ├─ inputTranscript ──► pipes + sink.persistUserTurn(text)   │
++                    │     ├─ outputTranscript ─► pipes + sink.persistModelTurn(text)  │
++                    │     ├─ turnComplete ────► pipes (turn helpers finish here)      │
++                    │     ├─ closing ─────────► pipes (reconnect/handoff soon)         │
++                    │     └─ closed ──────────► closeLiveForCall (registry cleanup)    │
++                    │                                          │                       │
++                    │   transcript sink ──► thread messages (clientNonce               │
++                    │     call:<callId>:live-user:<n> / live-model:<n>, idempotent)    │
++                    └──────────────────────────────────────────────────────────────────┘
++                                              │
++                                              ▼  one provider session per call
++                                    Gemini Live WS (key stays server-side)
++```
++
++## Where the code lives (fork branch `gemini-live-voice`)
++
++### Contracts (what "a voice provider that does live" means)
++- `packages/adapter-kit/src/types.ts` — `VoiceCapabilities.live?`, `LiveVoiceAudioFrame`
++  (16 kHz mono PCM16 in), `LiveVoiceEvent` (audio / inputTranscript / outputTranscript /
++  interrupted / turnComplete / closing / closed), `LiveVoiceSession`
++  (`sendAudio/sendText/endTurn/interrupt/close/events()`)
++- `packages/adapter-kit/src/interfaces.ts` — optional `openLive?(request, context)` on
++  `VoiceProvider` plus `LiveVoiceRequest` (apiKey, voiceId, model?, systemInstruction?, signal?)
++- `packages/contracts/src/models/voice.ts` — `live?: boolean` on `VoiceCatalogEntry`
++
++### The provider
++- `packages/adapters/src/providers/voice/gemini-live/gemini-live-voice.ts`
++  - Raw WebSocket protocol against Google's official endpoint (no SDK dependency):
++    `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=…`
++  - `setup` frame: model `models/<id>`, `responseModalities: ["AUDIO"]`,
++    `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`
++  - Up: `{realtimeInput:{audio:{data:<b64>,mimeType:"audio/pcm;rate=16000"}}}`,
++    `{realtimeInput:{text}}`, `{realtimeInput:{audioStreamEnd:true}}`
++  - Down: `serverContent.modelTurn.parts[].inlineData` (24 kHz PCM b64),
++    `inputTranscript`/`outputTranscript`, `interrupted`, `turnComplete`; `goAway` → `closing`
++  - Pre-flight key check against `https://generativelanguage.googleapis.com/v1beta/models?key=…`
++    before opening (fails fast with a clear message)
++  - `synthesize()` = one-shot session (text in → WAV out) built on the same machinery
++  - Catalog: keyless=false, speechModel/speechModels/live=true; models list:
++    `gemini-4-live` (default), `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`,
++    `gemini-3.1-flash-live-preview`, `gemini-2.5-flash-native-audio-preview-12-2025`
++    (translate/transcribe models deliberately excluded)
++- `packages/adapters/src/voice/voice-providers.ts` — registered as `"gemini-live"`,
++  catalog order puts it last
++- `packages/adapters/src/index.ts` — exports `pcmToWav`/`parsePcmContentType` (added for the
++  API side; keep this export)
++
++### The server-side session owner (the heart of the design)
++- `apps/api/src/calls/live-session.ts`
++  - `sessions: Map<callId, LiveCallSession>` — module-level registry
++  - `openLiveForCall(deps, actor, {callId, botId?, voiceId?, sink?})` — resolves the caller's
++    voice credential (`resolveVoiceTarget`), opens the session, starts the pump; reuse-safe
++    (answering from a second device reuses); refusals return `{refusal: string}`:
++    provider not live-capable, no key, or the provider's own error
++  - `attachLivePipe(callId, pipe)` — pipe receives `LivePipeFrame`
++    (audio | inputTranscript | outputTranscript | turnComplete | interrupted | closing);
++    returns `{session, detached}`; undefined when the call has no live session
++  - `runLiveTurn(callId, {audio?, sampleRate?, text?}, signal?)` — one turn through the
++    session for turn-based clients: forwards audio (realtimeInput + audioStreamEnd) or text,
++    collects the reply audio (+ transcript), finishes on turnComplete/interrupted/closing
++  - `liveTranscriptSink(deps, target, callId)` — persists turns as thread messages with
++    idempotent nonces (unique-violation swallowed)
++  - `closeLiveForCall(callId)` / `liveSessionFor(callId)` — lifecycle + existence check
++- `apps/api/src/calls/voice-live.ts` — **the wire route**
++  - `GET /api/voice/live?callId=…` → `upgradeWebSocket` (from `@hono/node-server`; the
++    `hono/ws` import is wrong — the factory is the adapter package's export)
++  - Middleware: origin gate (`crossSiteCookieRequest`) then session auth (no actor → 401)
++  - Factory: `attachLivePipe` → maps pipe frames to socket frames (audio as binary
++    ArrayBuffer, everything else JSON); refuses with close 4000 + reason when the call has
++    no session ("answer the call first")
++  - Up: binary = PCM16 16 kHz frames; JSON `{type:"endTurn"|"interrupt"|"text"}`
++- `apps/api/src/calls/voice.ts` — turn routing
++  - `synthesizeVoice`: when `input.callId` has a live session → `runLiveTurn({text})`,
++    wraps the returned PCM as WAV (24 kHz mono) → same `SpeechClip` shape to the client
++  - `transcribeVoice`: when `input.callId` has a live session → `runLiveTurn({audio})`,
++    returns the session's transcript as text (same shape as a provider STT response)
++- `apps/api/src/routes/threads.ts` — lifecycle hooks
++  - `answerCall`: after the call settles → `openLiveForCall(...)` with a `liveTranscriptSink`
++    bound to the thread; failure is non-fatal (the call continues turn-based)
++  - `endCall`: `closeLiveForCall(input.callId)` before the existing end transaction
++- `apps/api/src/app.ts` — mounts `mountVoiceLiveRoutes` next to `mountVoiceHttpRoutes`
++
++### Web client (reference pipe — works, deployable, NOT the phone plan)
++- `apps/web/src/lib/calls/live-audio.ts` — WS client + `LiveAudioPlayer` (24 kHz PCM →
++  WAV-wrap → `decodeAudioData` → gapless scheduling) + `openMicrophone` (AudioWorklet,
++  16 kHz PCM16 frames)
++- `apps/web/src/pages/shell/composer/live-call.tsx` — full-screen live call overlay
++  (live transcripts both sides, mute, end) + `LiveCallButton` for the composer
++- `apps/web/src/pages/shell/shell-overlay-url.ts` — `{kind:"live-call", callId}` overlay
++- `apps/web/src/pages/Shell.tsx` — offers the live button only when a call is answered
++  (`call.answered?.callId`)
++
++## The wire protocol (one contract, every client)
++
++Connect: `GET /api/voice/live?callId=<id>` (cookies = session auth; WS or WSS by page scheme).
++
++Server → client:
++- binary: one 24 kHz mono PCM16 chunk
++- `{"type":"ready"}`
++- `{"type":"inputTranscript"|"outputTranscript","text":…}`
++- `{"type":"turnComplete"}`
++- `{"type":"interrupted"}`
++- `{"type":"closing"}` — the provider will end the session soon (mid-call re-open is a
++  server concern; clients should ride it out or re-attach)
++
++Client → server:
++- binary: one 16 kHz mono PCM16 chunk
++- `{"type":"endTurn"}` | `{"type":"interrupt"}` | `{"type":"text","text":…}`
++
++Rejections: HTTP 401/403 before upgrade; close 4000 with a reason string when the call has
++no live session (answer first) or the overlay param is missing.
++
++## What is NOT built yet (handoff to `MOBILE-PLAN.md`)
++
++1. **Native mobile transport** (iOS: `AVAudioEngine`/`AVAudioPlayerNode`; Android:
++   `AudioRecord`/`AudioTrack`) speaking exactly this protocol, bound to the existing
++   CallKit/foreground-service lifecycle
++2. **Mid-call session re-open** when the provider's session cap / `goAway` arrives
++   (server-side, persona re-seed + transcript continuity)
++3. **Pipe re-attach on reconnect** (network flap: re-attach to the same call session)
++4. **Mid-session tool calls** (Gemini Live function calls → Rakazo's tool/approval executor)
++5. Android parity for all of the above
+\ No newline at end of file
+diff --git a/LIVE-VOICE/MOBILE-PLAN.md b/LIVE-VOICE/MOBILE-PLAN.md
+new file mode 100644
+index 000000000..b1ffa8ac9
+--- /dev/null
++++ b/LIVE-VOICE/MOBILE-PLAN.md
+@@ -0,0 +1,129 @@
++# Mobile Native Duplex (Plan C) — Implementation Plan
++
++**Status: not started. This is the next work.** The server is ready (see
++`ARCHITECTURE.md`). What is missing is the native audio transport on the phone, bound to the
++existing call lifecycle, so an answered call (or an agent-initiated CallKit call) carries
++continuous duplex.
++
++## Goal state
++
++- An agent calls you → **CallKit incoming call screen, exactly like WhatsApp/Discord** →
++  answer → audio is live within seconds → talk continuously, interrupt, hang up
++- Works locked, backgrounded, and after a cold app kill (VoIP push path)
++- Bluetooth HFP / earpiece / speaker routing behaves like a phone call
++- Falls back to the existing turn-based call flow automatically when a live session or the
++  transport is unavailable (never a hard failure)
++- The agent's tools can run mid-conversation (final phase, below)
++
++## Verified starting assets (recon, current)
++
++- **iOS:** `apps/mobile/modules/rakazo-notifications/` exists in-tree with CallKit already:
++  `ios/RakazoIncomingCalls.swift` (CXProvider, `reportNewIncomingCall`, answer/end actions,
++  `AVAudioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker,
++  .allowBluetoothHFP])`, `didActivate`/`didDeactivate` handling), VoIP token registration
++  (`registerCallPushToken({voipToken})` → server `callPushDevice` table)
++- **Android:** `apps/mobile/modules/rakazo-notifications/android/…/RakazoCallService.kt` —
++  foreground service, `FOREGROUND_SERVICE_MICROPHONE`, wake locks, `IncomingCalls.kt` for the
++  incoming-call notification/answer flow; push token registration alongside
++- **Server:** call request → ring → answer (`settleCallRequest`) → **live session opens on
++  answer already**; `endCall` closes it; APNs VoIP config is plumbed through API+worker env
++  (`APNS_VOIP_*`); closed legacy PR noted so nobody re-opens upstream by accident
++- **Captivity check done:** the turn-based mobile call flow (record → `/api/voice/transcribe`
++  → reply → `/api/voice/speak`) already runs through the live session via `runLiveTurn`
++  (`live-session.ts`), so the mobile app's calls already carry the live model's voice — the
++  only thing the native transport adds is the continuous/barge-in experience
++
++## Phase 1 — iOS transport (do this first; it de-risks the audio core)
++
++Where: extend `apps/mobile/modules/rakazo-notifications/` (or add a sibling module
++`rakazo-live-audio` if mixing concerns cleaner — keep notifications/calls concerns split;
++the new module may import the session config types but not CallKit specifics). New surface:
++- `openPipe(callId, baseUrl, headers, token)` → connect `wss://…/api/voice/live?callId=…`
++- Native capture: `AVAudioEngine` input tap, resample to 16 kHz mono int16
++  (AVAudioConverter as needed), push frames to the socket as binary
++- Native playback: `AVAudioPlayerNode` fed by decoded 24 kHz PCM from incoming frames,
++  scheduled gapless; `flush()` on `{"type":"interrupted"}`
++- Events up to JS: `onFrame` (transcript/turnComplete/closing/closed), `onError`, `onClose`
++- JS surface (three verbs only): `start(callId, callbacks)`, `stop()`, error/mute state
++- Session rules: **do not manually activate the AVAudioSession during a CallKit call** —
++  the system owns it (the 2026 CallKit guides are unanimous: configure inside
++  `didActivate` and after the answer action, never before). Wire `stop()` to
++  `didDeactivate` and `endCall`
++
++Xcode-27-era facts to build against (verified post-September 2026):
++- Simulator gets a real VoIP token and PushKit **delivers real VoIP pushes to it** — the
++  app's push-payload handling is simulator-testable; the **CallKit ring UI is not** (the call
++  ends immediately in sim with no screen)
++- Newer API worth adopting: `CXProvider.reportNewIncomingVoIPPushPayload(_:completion:)`
++  (reports the incoming call directly from the VoIP push payload instead of hand-building a
++  `CXCallUpdate`) — check deployment-target availability at implementation time
++- Every VoIP push must be reported to CallKit or Apple throttles/terminates the app
++  (compliance from day one)
++- Xcode 27 toolchain facts: Swift 6.4, Swift Build is SPM's default build system, Xcode 27
++  is Apple-silicon-only and requires macOS 26.6+ — relevant to the build loop
++
++## Phase 2 — answer/pick-up wiring (the "agent calls me" flow)
++
++- On answered call (foreground, background, or CallKit answer from the push): call
++  `start(callId)`; on hang-up/deactivate: `stop()`
++- Cold launch from VoIP push with the app killed: the push handler must attach the pipe
++  right after the answer action (push-wake → report → answer → pipe). Simulator validates
++  everything except the ring screen; device validates the ring + cold launch
++- Multi-device: answering on the phone attaches the phone pipe to the same call session a
++  browser pipe may already be on
++
++## Phase 3 — Android transport
++
++- Same protocol inside `RakazoCallService` (AudioRecord PCM16 16 kHz → socket; socket audio →
++  AudioTrack with flush). The foreground mic service already covers the permission/lifecycle
++  surface; extend it rather than adding new plumbing
++- Incoming call answer UI (existing `IncomingCalls.kt` flow) attaches the pipe; high-priority
++  push path (the existing Expo token path) verified for killed-app wake
++
++## Phase 4 — server hardening (small, server-side)
++
++- **Mid-call re-open**: on `goAway`/`closing` or a provider-side session end, re-open the
++  session server-side (same persona/systemInstruction, same transcript continuation) instead
++  of ending the call. Never block the pump on this
++- **Re-attach**: a dropped pipe re-attaches to the same `callId` session; the registry keeps
++  the session alive while the call is answered
++- **Backpressure/lifecycle safety**: session closed by endCall even if pipes linger; registry
++  entries cannot leak (closeLiveForCall on every terminal path; consider a sweep job as a
++  slow safety net per AGENTS.md, not the main path)
++
++## Known gaps in the current code (fix before or alongside Phase 1)
++
++1. **Call ownership check on the live route (SECURITY, must fix first):** `voice-live.ts`
++   attaches to `?callId=…` without verifying that caller owns that call. The session registry
++   is keyed by callId alone, so a guessed/stolen callId could attach a foreign pipe. Fix:
++   resolve the callId against the caller's thread/bot ownership before `attachLivePipe`
++   (mirror how `answerCall` resolves `resolveThreadTarget`), and add tests for the refusal.
++2. Pipe-level rate/size guards exist implicitly via the base64/WS layers; add explicit frame
++   size + rate tests in the adversarial pass rather than ad-hoc guards.
++3. The transcript sink persists user turns as `role: "user"` with the *answering* user as
++   author — acceptable for single-user, document the behavior if multi-user later.
++
++## Phase 5 — tools mid-conversation (the point of duplex)
++
++- Declare Rakazo tools as Live function calls on the session (from the same tool catalog the
++  agent runs use), forward calls through the existing approval/tool executor, return results
++  into the session, keep approvals intact (this is what the owner actually wants from duplex)
++- Respect the session-cap on tool payloads; keep the transcript flow unchanged
++
++## Testing split (details in `TESTING.md`)
++
++- Simulator loop: transport, socket protocol, state machine, re-attach, barge-in,
++  transcript flow, push-payload handling (PushKit delivers in the Xcode 27-era sim), plus
++  BlackHole-injected automated duplex runs
++- Device pass (bounded): CallKit ring UI, lock screen, cold launch from a killed app,
++  Bluetooth/earpiece/speaker routing, real-call interruption, mute, long call across the
++  session cap, network flap, two devices on one call. Android: the same matrix on one device
++
++## Sequencing / hand-off points
++
++1. iOS Phase 1 transport → simulator green (incl. injected duplex test)
++2. Phase 2 wiring → simulator cold-launch-from-push green; first device build for the ring UI
++3. Phase 3 Android → device matrix (one Android device)
++4. Phase 4 server hardening (can land before/alongside 3)
++5. Phase 5 tools mid-conversation (server + client frame handling)
++6. Only then: the 5-layer audit + owner approval + the single combined PR
+\ No newline at end of file
+diff --git a/LIVE-VOICE/OPERATIONS.md b/LIVE-VOICE/OPERATIONS.md
+new file mode 100644
+index 000000000..c7e07e5ef
+--- /dev/null
++++ b/LIVE-VOICE/OPERATIONS.md
+@@ -0,0 +1,95 @@
++# Operations — build, deploy, iterate, regenerate patches
++
++## Machines and paths
++
++| Thing | Where |
++|---|---|
++| Fork checkout (Mac) | `/Users/simha/rakazo`, branch `gemini-live-voice`, `origin = https://github.com/firesareba/rakazo.git` |
++| Fork checkout (VPS, build/test) | `/home/ubuntu/rakazo-src` (same branch; has node_modules, Prisma client generated) |
++| Rakazo deployment (VPS) | `/home/ubuntu/rakazo` — published-images compose (`docker-compose.images.yml` + `.env`) |
++| VPS access | `ssh ubuntu@163.192.21.2` (or `ubuntu@100.79.98.34` over tailscale); hostname `simhasnewvpnservicevnic-1.tail10ad8f.ts.net` |
++| Rakazo URL | `https://simhasnewvpnservicevnic-1.tail10ad8f.ts.net` (tailscale serve, port 443) |
++| Distribution repo | `github.com/firesareba/rakazo-gemini-live` (patches/ + install.sh); local copy `/Users/simha/rakazo-gemini-live` |
++
++**The Mac's local node is broken** (homebrew simdjson mismatch — `node` aborts on launch).
++All pnpm/vitest/biome/docker builds happen on the VPS. Git push happens on the Mac (gh CLI
++authenticated as `firesareba`). If the VPS auto-commits (biome --write), move it to the Mac:
++`git format-patch -1 HEAD --stdout | scp` → `git am` on the Mac → push.
++
++## Deploy loop (server changes)
++
++```bash
++# Mac: commit + push the branch
++cd /Users/simha/rakazo && git push origin gemini-live-voice
++
++# VPS: sync, verify, build the app image, deploy
++ssh ubuntu@163.192.21.2 '
++cd /home/ubuntu/rakazo-src && git fetch -q origin && git reset --hard -q origin/gemini-live-voice
++npx --yes pnpm@12 --filter @rakazo/api exec tsc --noEmit | grep -c error        # expect 2
++npx --yes pnpm@12 --filter @rakazo/api exec vitest run src/calls/ | grep -E "Tests |FAIL"
++docker build -q -f infra/compose/Dockerfile -t ghcr.io/elie222/rakazo/app:<TAG> \
++  --build-arg GIT_SHA=$(git rev-parse --short HEAD) .
++cd /home/ubuntu/rakazo
++sed -i "s/^RAKAZO_IMAGE_TAG=.*/RAKAZO_IMAGE_TAG=<TAG>/" .env
++sudo docker compose --env-file .env -f docker-compose.images.yml up -d --pull never
++sleep 8 && curl -s http://127.0.0.1:3100/internal/health | head -c 50'
++```
++
++Notes:
++- **Never let the installer re-pull a locally built tag** — it pulls by default and fails on
++  local-only tags. Always `up -d --pull never` directly.
++- Compose passthrough: an existing install's `docker-compose.images.yml` comes from upstream;
++  if you add env keys (e.g. `MCP_ALLOW_HTTP`), also add the passthrough line to the deploy's
++  compose file (see how the fork's compose and the deploy compose differ) and keep
++  `.env.pre-*` backups.
++- Health: `curl http://127.0.0.1:3100/internal/health` → `{"ok":true,...,"sandbox":"docker",...}`
++- Current deploy env flags (`.env`): `RAKAZO_IMAGE_TAG=gemini-live-mobile1`,
++  `MCP_ALLOW_HTTP=true`, `PHONE_CALLS_ENABLED=true`.
++
++## Env flags the feature uses (all operator opt-in, off by default)
++
++| Env | Effect | Set on |
++|---|---|---|
++| `MCP_ALLOW_HTTP=true` | Plain HTTP MCP/connector URLs accepted on any host (implies the private-endpoint behavior for URL checks) | API + worker |
++| `PHONE_CALLS_ENABLED=true` | Voice calls + hold-to-talk surfaces appear | API + worker |
++| `MCP_ALLOW_PRIVATE_ENDPOINT=true` | Existing upstream escape (private hosts for connectors) | API + worker |
++| `APNS_VOIP_*` (see fork docs) | iOS VoIP push config for locked/background calls | API + worker |
++
++Per-account: a voice credential with the **Gemini Live** provider in **Settings ▸ Voice** with
++an AI Studio key. The live session opens from *that* connection when a call is answered;
++without it, calls stay turn-based and the live route refuses with a reason (by design).
++
++## Provider facts (verified, current)
++
++- Live models offered (translate/transcribe deliberately excluded): `gemini-4-live` (default),
++  `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`, `gemini-3.1-flash-live-preview`,
++  `gemini-2.5-flash-native-audio-preview-12-2025`. Check Google's deprecations page
++  (ai.google.dev/gemini-api/docs/deprecations) before changing the list — blog summaries have
++  been wrong (they claimed 3.1/2.5 were shut off in Nov 2026; the official page showed both
++  still served).
++- Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=<AI Studio key>`; wire format in
++  `ARCHITECTURE.md`.
++
++## Distribution repo (one-command install of this patch set)
++
++- Local: `/Users/simha/rakazo-gemini-live` → GitHub `firesareba/rakazo-gemini-live`.
++- `patches/` = the full series generated from the fork branch:
++  ```bash
++  cd /Users/simha/rakazo && rm -rf /tmp/ps && mkdir -p /tmp/ps
++  git format-patch --quiet main..gemini-live-voice -o /tmp/ps
++  cp /tmp/ps/*.patch /Users/simha/rakazo-gemini-live/patches/
++  cd /Users/simha/rakazo-gemini-live && git add -A && git commit -m "..." && git push
++  ```
++- `install.sh` finds an images-compose install, clones the fork branch, builds the app image,
++  wires the compose passthrough (`MCP_ALLOW_HTTP`), sets the tag, `up -d --pull never`, health
++  checks. Update both together when the patch surface changes.
++
++## Repository state to be aware of
++
++- Upstream PR **#7654 was closed** at the owner's demand — never re-open; the finished work
++  goes through `PR-GATE.md`
++- Recent related history on the instance (context only, do not disturb): searxng + Pi-hole
++  decisions (searxng lives on the umbrel at `http://100.84.47.56:8182`, pihole stayed on the
++  VPS), omniroute/kiro/ollama removed, OnlyOffice/Penpot removed, OpenClaw kept as the
++  Discord sidekick, speech-coach-web kept (inference being rethought), Minecraft capped 4G.
++  None of these are part of this feature.
+\ No newline at end of file
+diff --git a/LIVE-VOICE/PR-GATE.md b/LIVE-VOICE/PR-GATE.md
+new file mode 100644
+index 000000000..68e766a71
+--- /dev/null
++++ b/LIVE-VOICE/PR-GATE.md
+@@ -0,0 +1,59 @@
++# PR Gate — Owner Constraints and the Audit
++
++## Owner constraints (non-negotiable)
++
++1. **No upstream PR without explicit owner approval.** One PR was sent early (#7654) and
++   retracted at the owner's demand. Do not open, re-open, or prepare-to-auto-open another.
++2. **The PR happens only when C + calling is finished and tested** (per `MOBILE-PLAN.md`
++   phases), not for partial server-side work.
++3. **Nothing may affect other installs or other users of the owner's instance.** Server
++   changes are opt-in per caller; the mobile work ships on the fork's own build/channel only.
++4. **Secrets never cross the wire.** The provider key is server-side only; no client payload
++   may contain it (enforced by tests in Layer 3 of `TESTING.md`).
++5. **Owner reviews the plan markdowns before implementation continues** — keep
++   `LIVE-VOICE/*.md` current as the source of truth.
++
++## The 5-layer security audit (all five must pass, in order)
++
++**Layer 1 — Automated scans.** Dependency/SAST/SBOM scans over the full diff (the repo
++already runs Snyk/Aikido/Socket/Enclave in CI; additionally run them locally on the branch).
++Findings triaged with evidence; ignore the known pre-existing `stripe-invoice-refund.ts`
++type errors that exist on upstream `main`.
++
++**Layer 2 — Repository gates.** `pnpm checks` equivalent for touched areas: all vitest suites
++green (server: 126 in `apps/api/src/calls/`; adapters voice/mcp suites), `tsc --noEmit` clean
++except the known pre-existing stripe errors, Biome clean, PR description in the repo's format
++(`## What / ## Why / ## Changes / ## Risk / ## Tested` per AGENTS.md), no `CHANGELOG.md`
++edits, no vendored vendor SDK, provider code confined to its own folder, no
++provider-specific env vars where a generic connection exists.
++
++**Layer 3 — Manual auth/tenancy review** (read the whole diff, line by line, for):
++- `/api/voice/live` auth: session cookie required, origin gate, no session opened for an
++  unauthenticated caller
++- The route must resolve `callId` **against the caller's own calls** (the current draft
++  attaches by callId alone — a caller-supplied callId must be validated as theirs; implement
++  + test before the audit)
++- Transcript writes scoped by user/space (RLS) and idempotent (unique-violation swallowed)
++- Session registry cannot leak across users or calls; terminal paths always
++  `closeLiveForCall`
++- The provider key only exists in: the encrypted credential store → `openLive` args → the
++  provider socket. No logs, no error payloads, no client frames
++- Push path compliance: every VoIP push results in a reported CallKit call (Apple
++  enforcement), no extra push types over VoIP
++- Foreground-service/CallKit permission surface on mobile stays minimal and declared
++- The `MCP_ALLOW_HTTP` escape is off by default and its docs say so
++
++**Layer 4 — Adversarial testing** (from `TESTING.md` Layer 3): cross-tenant attach attempts,
++unauthenticated WSS, CSRF/origin attempts, replay/duplicate frames, forged/oversized audio
++frames, session-confusion (two devices on one call), DoS-ish behavior (pipe flood, rapid
++attach/detach, huge base64), transcript nonce collisions.
++
++**Layer 5 — Owner approval.** Present: the diff summary, the audit results (all four layers),
++the test matrix outcomes (simulator + device), and the exact PR body. Owner gives explicit
++approval, then the PR is opened. The PR title is one plain sentence (no prefixes), the body
++follows the repo template, and the branch is `gemini-live-voice` on the fork.
++
++## After the PR
++
++- Stay with it until CI + review bots finish (AGENTS.md pr-watch rule) — but only AFTER the
++  gate above; do not "watch" early.
+\ No newline at end of file
+diff --git a/LIVE-VOICE/README.md b/LIVE-VOICE/README.md
+new file mode 100644
+index 000000000..df1934bec
+--- /dev/null
++++ b/LIVE-VOICE/README.md
+@@ -0,0 +1,71 @@
++# Live Voice Program — Handoff README (start here)
++
++This folder is the complete handoff for the **Gemini Live duplex voice** feature line on the
++fork `firesareba/rakazo` (branch `gemini-live-voice`). It is written so a brand-new agent can
++continue with zero context. Read this file first, then the numbered docs.
++
++## What we are building (the one-line goal)
++
++**Continuous, full-duplex voice conversation with Rakazo bots through Google's Gemini Live
++API** — mic audio streams up, spoken audio streams back, barge-in works — on the phone as a
++native CallKit call you answer like WhatsApp, with the agent's tools runnable mid-conversation.
++
++Explicitly *not* wanted by the owner: the stock STT→LLM→TTS turn pipeline as the end state
++(turn-based is only the interim fallback), and anything running in a mobile browser (Apple
++deliberately hobbles browser audio: suspension on background/lock, no background audio, no
++CallKit).
++
++## Decision record (why the code looks the way it does)
++
++| Decision | Choice | Why |
++|---|---|---|
++| Where the voice swap lives | Provider layer + API call pipeline only | AGENTS.md: provider-neutral interfaces, no vendor names outside adapters, no provider-specific env vars. The key rides the generic voice credential, model rides the existing speech-model field |
++| Feature flag for HTTP MCP connectors | `MCP_ALLOW_HTTP=true` env, mirrors `MCP_ALLOW_PRIVATE_ENDPOINT` pattern | Operator escape, off by default, documented in compose examples |
++| Live session ownership | **One session per call, owned by the server** — not per socket | A phone pipe, a browser pipe and a turn-based client must share one session; transcripts persist server-side; pipes come and go |
++| Mobile duplex strategy | **Native (plan C)** — extend the in-tree `rakazo-notifications` module | Simulator carries the dev loop (verified: Xcode 27-era simulator receives real VoIP pushes and the transport logic runs there); the CallKit ring UI + killed-app semantics are device-only sign-off |
++| Browser duplex on phone | Rejected | Apple's browser audio limitations |
++| Client transport | One wire protocol (`/api/voice/live` WebSocket), thin dumb clients | The server owns session/key/routing/lifecycle/transcripts; clients are audio pipes only |
++| Upstream PR | **Not sent** (an early PR #7654 was closed/retracted) | Owner will PR only the finished C+calls work, only with approval, only after a 5-layer security audit (see `PR-GATE.md`) |
++
++## Current status (as of this handoff)
++
++**Server + web + provider: built, tested, deployed, working.** The live session exists per
++call, opens on call answer, closes on hang-up, persists transcripts to the thread, and serves
++both streaming pipes (web/desktop) and turn-based clients (the mobile app's existing call
++flow — its transcribe/speak routes run through the same session).
++
++**Mobile native duplex (plan C): NOT STARTED — this is the next work.** See
++`MOBILE-PLAN.md`.
++
++Current test state: 126 tests green in `apps/api/src/calls/`, 52 in the voice suites,
++conformance + factory suites green. Typecheck clean except 2 pre-existing errors in
++`packages/adapters/src/providers/billing/stripe/stripe-invoice-refund.ts` that also fail on
++upstream `main` (do not "fix" them; they are not ours).
++
++Deployed image: `ghcr.io/elie222/rakazo/app:gemini-live-mobile1` on the owner's VPS (see
++`OPERATIONS.md` for the exact build/deploy loop).
++
++## Document map
++
++- `ARCHITECTURE.md` — the server architecture, the wire protocol, the file map, data flow
++- `MOBILE-PLAN.md` — the C implementation plan (iOS first, then Android), Xcode 27 notes,
++  the testing split
++- `TESTING.md` — the full test matrix: what runs in the simulator (incl. BlackHole automated
++  duplex) vs the bounded device sign-off pass
++- `OPERATIONS.md` — environment facts, build/deploy/test iteration commands, patch
++  regeneration, the dist repo
++- `PR-GATE.md` — the owner's constraints, the 5-layer audit definition, PR rules
++
++## Hard constraints (do not violate)
++
++1. **Never open an upstream PR without explicit owner approval.** The one PR ever sent
++   (#7654) was retracted at owner demand.
++2. **Never let changes affect other users' installs.** The server patch is opt-in per
++   caller; the mobile work ships on the owner's fork channel only.
++3. **Secrets never leave the server.** The provider key is decrypted server-side and only
++   used to open the provider session; it must never cross the wire to any client.
++4. **Follow AGENTS.md** in the fork root (biome, tests, provider layout, UI rules, no new
++   env vars where a generic connection exists).
++5. The Git remote for the feature is the **fork**: `origin = https://github.com/firesareba/rakazo.git`,
++   branch `gemini-live-voice`. The distribution repo `firesareba/rakazo-gemini-live` holds
++   the re-apply patch series + install.sh.
+\ No newline at end of file
+diff --git a/LIVE-VOICE/TESTING.md b/LIVE-VOICE/TESTING.md
+new file mode 100644
+index 000000000..69b06533a
+--- /dev/null
++++ b/LIVE-VOICE/TESTING.md
+@@ -0,0 +1,73 @@
++# Testing Plan — Live Voice (C)
++
++Rule: everything that can run in the simulator runs there (automated, in the loop); only the
++things the simulator genuinely cannot render go to the device, and those go in **one bounded
++sign-off pass per build**, not per change.
++
++## Layer 1 — Automated, simulator + CI, run on every push
++
++Server (runs in the VPS checkout, and in CI when the PR is opened):
++```bash
++cd /home/ubuntu/rakazo-src   # == the fork at branch gemini-live-voice
++npx --yes pnpm@12 --filter @rakazo/api exec vitest run src/calls/ src/routes/threads.test.ts
++npx --yes pnpm@12 --filter @rakazo/adapters exec vitest run src/voice/voice-factory.test.ts \
++  src/voice/voice-conformance.test.ts src/providers/voice/gemini-live/ src/mcp/
++npx --yes pnpm@12 --filter @rakazo/api exec tsc --noEmit        # 2 pre-existing stripe errors are expected
++npx --yes pnpm@12 --filter @rakazo/adapters exec tsc --noEmit
++npx --yes pnpm@12 exec biome check <changed files>              # ^^^ AGENTS.md requires biome clean
++```
++Baseline to preserve: **126 green in `apps/api/src/calls/`** (incl. `live-session.test.ts`:
++lifecycle, pipes, persistence, turns, refusals), 52 green in the voice suites, 50 in
++conformance, factory catalog order test updated with `gemini-live`.
++
++Simulator (Xcode 27-era iOS sim; also the Android emulator where noted):
++- Mic capture is the host Mac's mic; play a file into the mic via **Simulator ▸ I/O ▸ Audio
++  Input** (BlackHole 2ch loopback) for **deterministic duplex tests**:
++  1. inject a scripted WAV (a fixed spoken query) into the sim's mic
++  2. assert the server received frames and a transcript appeared in the thread
++  3. assert audio frames came back and played (player frame count > 0)
++  4. assert barge-in flushes playback (interrupt frame → pending frames stop)
++- Transport/state machine: frame sizes and rates, socket reconnect + re-attach, endTurn
++  semantics, `closing`/`closed` handling, pipe attach/detach mid-call, second pipe joining
++  the same call session (phone sim + browser), session NOT opened when the call is not
++  answered (route refuses with close 4000)
++- Push path (simulator gets a real VoIP token and PushKit delivers real pushes in this Xcode
++  generation): push payload → report → the app's handler runs → session attaches. **The ring
++  screen itself does not render in sim** — that is device-only
++- Turn-fallback: kill the live session (or run a provider that is not live-capable) and
++  assert the call still works turn-by-turn, no crash, reconnect back to the session when it
++  returns
++
++## Layer 2 — Device sign-off pass (bounded, per build)
++
++Run the whole list in one sitting per build; nothing here needs a per-change loop.
++
++- **CallKit ring**: agent-initiated call → full-screen CallKit UI with ringtone, answer /
++  decline; lock-screen presentation; ring while another call (real phone call) arrives
++  (priority behavior)
++- **Cold launch from killed app**: VoIP push launches the terminated app, CallKit reports,
++  answer → duplex attaches
++- **Audio quality/latency**: echo cancellation sanity, barge-in response time, latency
++  measured by clap test, volume levels both ends
++- **Routing**: earpiece/speaker toggle, Bluetooth HFP (car kit or headset), device mute,
++  interruption by a real phone call and recovery after
++- **Session longevity**: a call past the provider's session cap → automatic mid-call re-open
++  (Phase 4), transcript continuity, no drop
++- **Network flap**: airplane-mode blip mid-call → re-attach; airplane mid-turn → fallback
++- **Multi-surface**: phone + desktop browser pipe on the same call; transcript appears in
++  the thread on both; ending on one device ends the call everywhere
++- **Android parity** on one physical device: foreground service held during the call,
++  incoming-call full-screen answer, microphone permission prompts, Doze/battery-optimization
++  wake, the same audio/barge-in/routing matrix
++
++## Layer 3 — Security/abuse pass (before the PR, see `PR-GATE.md`)
++
++- Unauthenticated WS to `/api/voice/live` → 401, no session created
++- Cross-site cookie request to the route → 403
++- Call-id guessing: attaching to another user's callId → refuse (session registry must be
++  keyed by callId but the route must map to the caller's own calls; implement + test)
++- Pipe spoofing / duplicate pipes from two sessions of the same user → documented behavior
++- Provider key never in any client payload (grep the wire frames; assert in tests)
++- Transcript writes are per-user/space-scoped (RLS) and idempotent (re-sent turns)
++- Push compliance: every VoIP push path ends in a reported call (Apple enforcement)
++- Depscans + the repo's `pnpm checks` + a manual diff review of every touched file before PR
+\ No newline at end of file
+-- 
+2.39.5 (Apple Git-154)
+

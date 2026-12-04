@@ -1,7 +1,7 @@
 From ee5ac975b4ae6c729918f9d8539820b944f2a177 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:16:43 -0800
-Subject: [PATCH 24/37] Pass the close event to the relay's hang-up handler in
+Subject: [PATCH 24/41] Pass the close event to the relay's hang-up handler in
  tests
 
 ---

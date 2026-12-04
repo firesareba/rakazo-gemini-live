@@ -1,0 +1,126 @@
+From a62bedf483ffd7becd1bc62b214e7e6515e4f66d Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:25:52 -0800
+Subject: [PATCH 39/41] Prove the caller owns the call before attaching a live
+ pipe
+
+The live route takes its call id from the caller, and the session registry is
+keyed by call id alone, so a guessed id could attach to someone else's call.
+The route now resolves the call's request message to its bot and checks the
+bot is in the actor's space before attaching, refusing with a close code and
+reason otherwise. The middleware answers unauthorized and cross-site
+requests before the upgrade.
+---
+ apps/api/src/calls/live-session.ts | 23 +++++++++++++++++++++++
+ apps/api/src/calls/voice-live.ts   | 27 +++++++++++++++++++++++----
+ 2 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index d9f49a714..b2dedd735 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -9,6 +9,7 @@ import {
+ } from "@rakazo/db";
+ import { bestEffort, getLogger } from "@rakazo/logging";
+ import type { VoiceDeps } from "./voice.js";
++import { callRequestClientNonce } from "@rakazo/core";
+ import { resolveVoiceTarget, voiceContext, voiceProviderFor } from "./voice.js";
+ 
+ /**
+@@ -207,6 +208,28 @@ export function closeLiveForCall(callId: string): void {
+   );
+ }
+ 
++/**
++ * A call belongs to whoever its bot belongs to. The pipe route checks this before attaching:
++ * a call id alone must never admit a foreign pipe, even though the session registry is keyed
++ * by it.
++ */
++export async function callerOwnsCall(
++  deps: VoiceDeps & { prisma: PrismaClient },
++  actor: Pick<Actor, "spaceId">,
++  callId: string,
++): Promise<boolean> {
++  const request = await deps.prisma.message.findFirst({
++    where: { clientNonce: callRequestClientNonce(callId) },
++    select: { botId: true },
++  });
++  if (!request?.botId) return false;
++  const bot = await deps.prisma.bot.findFirst({
++    where: { id: request.botId, spaceId: actor.spaceId },
++    select: { id: true },
++  });
++  return Boolean(bot);
++}
++
+ /** The call's session, for callers that only need to check it exists. */
+ export function liveSessionFor(callId: string): LiveVoiceSession | undefined {
+   const entry = sessions.get(callId);
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 4fe4cde73..7079e86d0 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -1,11 +1,15 @@
+ import type { WebSocketLike } from "@hono/node-server";
+ import { upgradeWebSocket } from "@hono/node-server";
+ import type { Actor } from "@rakazo/contracts";
++import type { PrismaClient } from "@rakazo/db";
+ import type { Context, Hono } from "hono";
+ import type { WSEvents } from "hono/ws";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+-import { attachLivePipe } from "./live-session.js";
++import { callerOwnsCall, attachLivePipe } from "./live-session.js";
++
++/** What the live route needs: the ownership check reads calls and bots. */
++type LiveRouteDeps = { prisma: Pick<PrismaClient, "message" | "bot"> };
+ 
+ const LIVE_SAMPLE_RATE = 16000;
+ 
+@@ -23,7 +27,7 @@ export type LiveVoiceClientFrame =
+  */
+ export function mountVoiceLiveRoutes(
+   app: Hono,
+-  _deps: unknown,
++  deps: LiveRouteDeps,
+   authenticate: (c: Context) => Promise<Actor | null>,
+   env: Parameters<typeof isTrustedOrigin>[1],
+ ) {
+@@ -38,7 +42,7 @@ export function mountVoiceLiveRoutes(
+ 
+   app.get(
+     "/api/voice/live",
+-    upgradeWebSocket((c) => liveEvents(c)),
++    upgradeWebSocket((c) => liveEvents(c, deps, authenticate, env)),
+   );
+ }
+ 
+@@ -48,9 +52,24 @@ function refusalEvents(reason: string, code: number): WSEvents<WebSocketLike> {
+   };
+ }
+ 
+-function liveEvents(c: Context): WSEvents<WebSocketLike> {
++async function liveEvents(
++  c: Context,
++  deps: LiveRouteDeps,
++  authenticate: (c: Context) => Promise<Actor | null>,
++  env: Parameters<typeof isTrustedOrigin>[1],
++): Promise<WSEvents<WebSocketLike>> {
++  if (crossSiteCookieRequest(c.req.raw, env)) {
++    return refusalEvents("Request origin is not allowed.", 4003);
++  }
++  const actor = await authenticate(c);
++  if (!actor) return refusalEvents("Unauthorized", 4001);
+   const callId = new URL(c.req.raw.url).searchParams.get("callId")?.trim().slice(0, 200);
+   if (!callId) return refusalEvents("A live call needs its call id.", 4000);
++  // The call id is caller-supplied, so it must be proven to be theirs: the session registry
++  // is keyed by call id alone, and guessing one must not admit a foreign pipe.
++  if (!(await callerOwnsCall(deps, actor, callId))) {
++    return refusalEvents("This call is not yours.", 4001);
++  }
+   return {
+     onOpen(_event, ws) {
+       const attached = attachLivePipe(callId, (frame) => {
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,7 +1,7 @@
 From c1aaa1b31830388c51a509d705b5fa74f13ff3a4 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:44:34 -0800
-Subject: [PATCH 29/37] Bind the live voice session to the call, not to a
+Subject: [PATCH 29/41] Bind the live voice session to the call, not to a
  socket
 
 The session opens when a call is answered and closes when it ends, owned by

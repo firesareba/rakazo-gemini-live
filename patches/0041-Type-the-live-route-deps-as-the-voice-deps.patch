@@ -1,0 +1,67 @@
+From 48e34d61b2695d45fefb54ca76a8f8f515fc91b0 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:27:31 -0800
+Subject: [PATCH 41/41] Type the live route deps as the voice deps
+
+---
+ apps/api/src/calls/live-session.ts |  2 +-
+ apps/api/src/calls/voice-live.ts   | 12 +++++-------
+ 2 files changed, 6 insertions(+), 8 deletions(-)
+
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index b2dedd735..e1ad413bd 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -214,7 +214,7 @@ export function closeLiveForCall(callId: string): void {
+  * by it.
+  */
+ export async function callerOwnsCall(
+-  deps: VoiceDeps & { prisma: PrismaClient },
++  deps: VoiceDeps,
+   actor: Pick<Actor, "spaceId">,
+   callId: string,
+ ): Promise<boolean> {
+diff --git a/apps/api/src/calls/voice-live.ts b/apps/api/src/calls/voice-live.ts
+index 7079e86d0..8f7ca9f21 100644
+--- a/apps/api/src/calls/voice-live.ts
++++ b/apps/api/src/calls/voice-live.ts
+@@ -1,15 +1,13 @@
+ import type { WebSocketLike } from "@hono/node-server";
+ import { upgradeWebSocket } from "@hono/node-server";
+ import type { Actor } from "@rakazo/contracts";
+-import type { PrismaClient } from "@rakazo/db";
++
+ import type { Context, Hono } from "hono";
+ import type { WSEvents } from "hono/ws";
+ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+-import { callerOwnsCall, attachLivePipe } from "./live-session.js";
+-
+-/** What the live route needs: the ownership check reads calls and bots. */
+-type LiveRouteDeps = { prisma: Pick<PrismaClient, "message" | "bot"> };
++import type { VoiceDeps } from "./voice.js";
++import { attachLivePipe, callerOwnsCall } from "./live-session.js";
+ 
+ const LIVE_SAMPLE_RATE = 16000;
+ 
+@@ -27,7 +25,7 @@ export type LiveVoiceClientFrame =
+  */
+ export function mountVoiceLiveRoutes(
+   app: Hono,
+-  deps: LiveRouteDeps,
++  deps: VoiceDeps,
+   authenticate: (c: Context) => Promise<Actor | null>,
+   env: Parameters<typeof isTrustedOrigin>[1],
+ ) {
+@@ -54,7 +52,7 @@ function refusalEvents(reason: string, code: number): WSEvents<WebSocketLike> {
+ 
+ async function liveEvents(
+   c: Context,
+-  deps: LiveRouteDeps,
++  deps: VoiceDeps,
+   authenticate: (c: Context) => Promise<Actor | null>,
+   env: Parameters<typeof isTrustedOrigin>[1],
+ ): Promise<WSEvents<WebSocketLike>> {
+-- 
+2.39.5 (Apple Git-154)
+

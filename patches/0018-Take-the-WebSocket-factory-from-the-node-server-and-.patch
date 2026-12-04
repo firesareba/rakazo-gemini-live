@@ -1,7 +1,7 @@
 From 128203deeab9b1e49f0f78f7f54570c199fa669f Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:05:54 -0800
-Subject: [PATCH 18/37] Take the WebSocket factory from the node server and
+Subject: [PATCH 18/41] Take the WebSocket factory from the node server and
  close the frame switch
 
 ---
