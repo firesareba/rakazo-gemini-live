@@ -1,0 +1,183 @@
+From 1e58fe9fb60d4fd97a37eacda5fcd72e2fa219ff Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:24:24 -0800
+Subject: [PATCH 50/51] Wire the live duplex pipe into the mobile call session
+
+The call attaches to its live voice session when it connects: the native
+transport streams microphone audio up and spoken audio back, the turn-based
+recorder stands down so no path double-captures the mic, session-end events
+fall back to the turn flow, and the pipe detaches when the call ends. The
+native module loads lazily so tests and unsupported platforms never touch it.
+---
+ apps/mobile/lib/calls/call-session.ts         | 56 ++++++++++---------
+ .../rakazo-live-audio/src/LiveAudioModule.ts  | 32 +++++++----
+ 2 files changed, 51 insertions(+), 37 deletions(-)
+
+diff --git a/apps/mobile/lib/calls/call-session.ts b/apps/mobile/lib/calls/call-session.ts
+index 9bbead7f1..4ac689c53 100644
+--- a/apps/mobile/lib/calls/call-session.ts
++++ b/apps/mobile/lib/calls/call-session.ts
+@@ -1,5 +1,6 @@
+ import { ph, t } from "@lingui/core/macro";
+ import type { BotAvatarSet } from "@rakazo/contracts";
++import type { LiveAudioFrame } from "../../modules/rakazo-live-audio/src/LiveAudioModule";
+ import type { CallExchange } from "@rakazo/core";
+ import {
+   AiConsentBlocked,
+@@ -145,6 +146,10 @@ let onDevice: boolean | null = null;
+ let recognitionFailures = 0;
+ /** A microphone session is starting or running. */
+ let micOpen = false;
++/** The native live duplex pipe while a call has one; null once the fallback resumes. */
++let livePipe: { remove(): void } | undefined;
++/** The API context the pipe connects with, captured when the call starts. */
++let liveApi: ApiRequestContext | undefined;
+ /** True from ringing until the start cue ends: nothing may open the microphone before the greeting. */
+ let opening = false;
+ let guardTimer: ReturnType<typeof setTimeout> | null = null;
+@@ -230,9 +235,6 @@ export function startCall(
+   onDevice = null;
+   recognitionFailures = 0;
+   micOpen = false;
+-  /** The live duplex pipe, while a call has one; null once the fallback resumes. */
+-  livePipe: { remove(): void } | undefined = undefined;
+-  liveApi: ApiRequestContext | undefined = undefined;
+   spokenMemory.clear();
+   replySpeech.clear();
+   streamRunId = null;
+@@ -293,7 +295,11 @@ export function hangUp(): void {
+ export function endCall(): void {
+   livePipe?.remove();
+   livePipe = undefined;
+-  stopLiveAudio();
++  // Deferred so tests and unsupported platforms never load the native module; the pipe
++  // dies with the call even if this ever failed to load.
++  void import("../../modules/rakazo-live-audio/src/LiveAudioModule")
++    .then(({ stopLiveAudio }) => stopLiveAudio())
++    .catch(() => undefined);
+   // The bot's own end_call already closed the call server-side; only a caller hang-up
+   // has to say so. Fire and forget: the card is going away either way.
+   if (state && !botEndedCall) {
+@@ -431,30 +437,28 @@ function startLivePipe(): void {
+     if (liveApi) void listen();
+     return;
+   }
+-  const url = `${liveApi.apiBase.replace(/^http/, "ws")}/api/voice/live?callId=${encodeURIComponent(callId)}`;
+-  const pipe = startLiveAudio(
+-    {
+-      url,
+-      headers: liveApi.headers,
+-      // Never configure the session: a CallKit call has the system owning it, and an
+-      // in-app call has expo-audio's. This pipe only rides whatever is active.
+-      ownsAudioSession: false,
+-    },
+-    (frame) => {
+-      if (frame.kind === "ready") set({ phase: "listening", caption: "" });
+-      if (frame.kind === "inputTranscript") set({ heard: frame.text });
+-      if (frame.kind === "closed" || frame.kind === "error") {
+-        livePipe?.remove();
++  const api = liveApi;
++  const url = `${api.apiBase.replace(/^http/, "ws")}/api/voice/live?callId=${encodeURIComponent(callId)}`;
++  // Deferred so tests and unsupported platforms never load the native module.
++  void import("../../modules/rakazo-live-audio/src/LiveAudioModule").then(({ startLiveAudio }) => {
++    const pipe = startLiveAudio(
++      { url, headers: api.headers, ownsAudioSession: false },
++      (frame: LiveAudioFrame) => {
++        if (frame.kind === "ready") set({ phase: "listening", caption: "" });
++        if (frame.kind === "inputTranscript") set({ heard: frame.text });
++        if (frame.kind === "error") {
++          livePipe?.remove();
++          livePipe = undefined;
++          void listen();
++        }
++      },
++      () => {
+         livePipe = undefined;
+         void listen();
+-      }
+-    },
+-    () => {
+-      livePipe = undefined;
+-      void listen();
+-    },
+-  );
+-  livePipe = pipe;
++      },
++    );
++    livePipe = pipe;
++  });
+ }
+ 
+ /** Opens one microphone session, unless one is already running or the call is muted. */
+diff --git a/apps/mobile/modules/rakazo-live-audio/src/LiveAudioModule.ts b/apps/mobile/modules/rakazo-live-audio/src/LiveAudioModule.ts
+index d0fbfd95f..f533f99bc 100644
+--- a/apps/mobile/modules/rakazo-live-audio/src/LiveAudioModule.ts
++++ b/apps/mobile/modules/rakazo-live-audio/src/LiveAudioModule.ts
+@@ -1,6 +1,4 @@
+-import { NativeEventEmitter, requireNativeModule } from "expo-modules-core";
+-import { Platform } from "react-native";
+-import type { EventSubscription } from "expo-modules-core";
++import { Platform, requireNativeModule } from "expo-modules-core";
+ 
+ /**
+  * The native live voice pipe: one mic stream up and one provider audio stream back, over the
+@@ -8,7 +6,18 @@ import type { EventSubscription } from "expo-modules-core";
+  * carries frames and state.
+  */
+ 
+-const native = Platform.OS === "ios" ? requireNativeModule<RakazoLiveAudioNative>("RakazoLiveAudio") : null;
++/** Resolved on first use so tests, web and unsupported platforms import this file cleanly. */
++let native: RakazoLiveAudioNative | null | undefined;
++
++function liveAudioNative(): RakazoLiveAudioNative | null {
++  if (native !== undefined) return native;
++  try {
++    native = Platform.OS === "ios" ? requireNativeModule<RakazoLiveAudioNative>("RakazoLiveAudio") : null;
++  } catch {
++    native = null;
++  }
++  return native;
++}
+ 
+ /** What the native layer reports during a call. */
+ export type LiveAudioFrame =
+@@ -35,16 +44,16 @@ export function startLiveAudio(
+   start: LiveAudioStart,
+   onFrame: (frame: LiveAudioFrame) => void,
+   onClosed: (reason: string) => void,
+-): EventSubscription | undefined {
+-  if (!native) return undefined;
+-  const emitter = new NativeEventEmitter(native);
+-  const frameSub = emitter.addListener("onFrame", (event: Record<string, unknown>) => {
++): { remove(): void } | undefined {
++  const nativeModule = liveAudioNative();
++  if (!nativeModule) return undefined;
++  const frameSub = nativeModule.addListener("onFrame", (event: unknown) => {
+     onFrame(event as LiveAudioFrame);
+   });
+-  const closeSub = emitter.addListener("onClosed", (event: { reason?: string }) => {
++  const closeSub = nativeModule.addListener("onClosed", (event: { reason?: string }) => {
+     onClosed(event.reason ?? "");
+   });
+-  const result = native.start(start.url, start.headers ?? {}, start.ownsAudioSession ?? false);
++  const result = nativeModule.start(start.url, start.headers ?? {}, start.ownsAudioSession ?? false);
+   if (result !== "ok" && result !== "already-starting") {
+     frameSub.remove();
+     closeSub.remove();
+@@ -60,10 +69,11 @@ export function startLiveAudio(
+ }
+ 
+ export function stopLiveAudio(): void {
+-  native?.stop();
++  liveAudioNative()?.stop();
+ }
+ 
+ interface RakazoLiveAudioNative {
+   start(url: string, headers: Record<string, string>, ownsAudioSession: boolean): string | null;
+   stop(): void;
++  addListener(name: string, listener: (event: never) => void): { remove(): void };
+ }
+\ No newline at end of file
+-- 
+2.54.0 (Apple Git-157)
+

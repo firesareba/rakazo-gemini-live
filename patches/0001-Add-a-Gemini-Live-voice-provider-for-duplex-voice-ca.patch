@@ -1,7 +1,7 @@
 From a33fca8f2128d77369eae3734c869c394693e448 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 10:07:08 -0800
-Subject: [PATCH 01/41] Add a Gemini Live voice provider for duplex voice calls
+Subject: [PATCH 01/51] Add a Gemini Live voice provider for duplex voice calls
 
 Adds a live capability to the voice contracts, a Gemini Live provider that
 opens bidirectional audio sessions over the official Live WebSocket protocol,
@@ -638,5 +638,5 @@ index 31c9aa13b..006a14138 100644
  export type VoiceCatalogEntry = z.infer<typeof VoiceCatalogEntrySchema>;
  
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

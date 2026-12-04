@@ -1,7 +1,7 @@
 From ea0b36e7b21edf1694cad8ffd1b5766854410062 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:34:46 -0800
-Subject: [PATCH 08/41] Add Gemini Live to the hosted voice catalog expectation
+Subject: [PATCH 08/51] Add Gemini Live to the hosted voice catalog expectation
 
 ---
  packages/adapters/src/voice/voice-factory.test.ts | 2 ++
@@ -28,5 +28,5 @@ index cfe7b0fce..02758a90c 100644
      expect(createVoiceProvider("elevenlabs").describe().id).toBe("elevenlabs");
      expect(createVoiceProvider("openai").describe().capabilities.transcribe).toBe(true);
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

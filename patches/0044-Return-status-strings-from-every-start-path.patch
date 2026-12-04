@@ -1,0 +1,34 @@
+From 10230cc8bc55670360b7f319160d88ed6607c0ad Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:03:23 -0800
+Subject: [PATCH 44/51] Return status strings from every start path
+
+---
+ .../modules/rakazo-live-audio/ios/RakazoLiveAudioModule.swift | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/apps/mobile/modules/rakazo-live-audio/ios/RakazoLiveAudioModule.swift b/apps/mobile/modules/rakazo-live-audio/ios/RakazoLiveAudioModule.swift
+index 1934b8a5d..6fc3a23a5 100644
+--- a/apps/mobile/modules/rakazo-live-audio/ios/RakazoLiveAudioModule.swift
++++ b/apps/mobile/modules/rakazo-live-audio/ios/RakazoLiveAudioModule.swift
+@@ -18,7 +18,7 @@ public class RakazoLiveAudioModule: Module {
+       let parsed = URL(string: url)
+       guard let parsed else {
+         self.emit(event: "onFrame", payload: ["kind": "error", "message": "The live voice address is invalid."])
+-        return nil
++        return "invalid"
+       }
+       let session = LiveAudioSession(url: parsed, headers: headers, ownsAudioSession: ownsAudioSession)
+       session.onFrame = { [weak self, weak session] frame in
+@@ -40,7 +40,7 @@ public class RakazoLiveAudioModule: Module {
+       } catch {
+         session.onFrame = nil
+         self.emit(event: "onFrame", payload: ["kind": "error", "message": "The live voice session could not start."])
+-        return nil
++        return "error"
+       }
+     }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

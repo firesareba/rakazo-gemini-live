@@ -1,0 +1,25 @@
+From d5bdca7b0fd1959e840d0e275fceab27a011eee5 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:09:49 -0800
+Subject: [PATCH 48/51] Use the renamed one-shot convert API
+
+---
+ .../mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+index 6734986e3..21814a0ec 100644
+--- a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
++++ b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+@@ -209,7 +209,7 @@ final class LiveAudioSession: NSObject {
+     _ source: AVAudioPCMBuffer, into destination: AVAudioPCMBuffer, using converter: AVAudioConverter
+   ) -> Bool {
+     do {
+-      try converter.convertToBuffer(destination, fromBuffer: source)
++      try converter.convert(to: destination, from: source)
+     } catch {
+       return destination.frameLength > 0
+     }
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,32 @@
+From 16dacdef878dd48c51998ef3ce2f752f43c7d523 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:09:07 -0800
+Subject: [PATCH 47/51] Use the one-shot convertToBuffer API
+
+---
+ .../modules/rakazo-live-audio/ios/LiveAudioSession.swift  | 8 +-------
+ 1 file changed, 1 insertion(+), 7 deletions(-)
+
+diff --git a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+index c9a0a26ee..6734986e3 100644
+--- a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
++++ b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+@@ -208,14 +208,8 @@ final class LiveAudioSession: NSObject {
+   private func convert(
+     _ source: AVAudioPCMBuffer, into destination: AVAudioPCMBuffer, using converter: AVAudioConverter
+   ) -> Bool {
+-    var provided = false
+     do {
+-      try converter.convert(to: destination) { _, outStatus in
+-        let first = !provided
+-        provided = true
+-        outStatus.pointee = first ? .haveData : .endData
+-        return first ? source : nil
+-      }
++      try converter.convertToBuffer(destination, fromBuffer: source)
+     } catch {
+       return destination.frameLength > 0
+     }
+-- 
+2.54.0 (Apple Git-157)
+

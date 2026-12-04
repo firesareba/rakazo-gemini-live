@@ -1,7 +1,7 @@
 From 48e34d61b2695d45fefb54ca76a8f8f515fc91b0 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 17:27:31 -0800
-Subject: [PATCH 41/41] Type the live route deps as the voice deps
+Subject: [PATCH 41/51] Type the live route deps as the voice deps
 
 ---
  apps/api/src/calls/live-session.ts |  2 +-
@@ -63,5 +63,5 @@ index 7079e86d0..8f7ca9f21 100644
    env: Parameters<typeof isTrustedOrigin>[1],
  ): Promise<WSEvents<WebSocketLike>> {
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

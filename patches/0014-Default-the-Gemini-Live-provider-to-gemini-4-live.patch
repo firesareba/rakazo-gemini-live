@@ -1,7 +1,7 @@
 From 7700491c74c9184aa5e61fed69913afc6917ae5b Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 13:28:33 -0800
-Subject: [PATCH 14/41] Default the Gemini Live provider to gemini-4-live
+Subject: [PATCH 14/51] Default the Gemini Live provider to gemini-4-live
 
 Google released Gemini 4 Live on the Live API as one model that replaces
 the 3.8 pair, so the provider now routes there by default and lists the
@@ -44,5 +44,5 @@ index 39ea5a0ae..a6ecf2f09 100644
  const LIVE_VOICES: VoiceInfo[] = [
    { id: "Aoede", label: "Aoede" },
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
 From 9f15be1181f947feef07391e497da80265dd3987 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:08:38 -0800
-Subject: [PATCH 19/41] Refuse the live upgrade before the handshake and stub
+Subject: [PATCH 19/51] Refuse the live upgrade before the handshake and stub
  the settings scope in tests
 
 ---
@@ -104,5 +104,5 @@ index 04dc0d871..d886c64a3 100644
        return JSON.stringify({ type: "inputTranscript", text: event.text } satisfies
          LiveVoiceServerFrame);
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

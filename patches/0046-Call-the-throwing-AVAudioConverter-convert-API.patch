@@ -1,0 +1,43 @@
+From b0dcc8a579b2ff0268b7e8e2962a12778d5fbf4d Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:08:00 -0800
+Subject: [PATCH 46/51] Call the throwing AVAudioConverter convert API
+
+---
+ .../ios/LiveAudioSession.swift                | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+index 3e47899ab..c9a0a26ee 100644
+--- a/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
++++ b/apps/mobile/modules/rakazo-live-audio/ios/LiveAudioSession.swift
+@@ -208,15 +208,18 @@ final class LiveAudioSession: NSObject {
+   private func convert(
+     _ source: AVAudioPCMBuffer, into destination: AVAudioPCMBuffer, using converter: AVAudioConverter
+   ) -> Bool {
+-    var filled = false
+-    var error: NSError?
+-    converter.convert(to: destination, from: source) { _, status in
+-      if filled { status.pointee = .endData }
+-      filled = true
+-      return .none
++    var provided = false
++    do {
++      try converter.convert(to: destination) { _, outStatus in
++        let first = !provided
++        provided = true
++        outStatus.pointee = first ? .haveData : .endData
++        return first ? source : nil
++      }
++    } catch {
++      return destination.frameLength > 0
+     }
+-    if let error, error.code != 0 { return false }
+-    return destination.frameLength > 0 || source.frameLength == 0
++    return destination.frameLength > 0
+   }
+ 
+   private func bytes(of buffer: AVAudioPCMBuffer) -> Data {
+-- 
+2.54.0 (Apple Git-157)
+

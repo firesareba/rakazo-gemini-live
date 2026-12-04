@@ -1,7 +1,7 @@
 From 12a286174905507becfbcb6bbcb213477b4c5e4d Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:13:00 -0800
-Subject: [PATCH 21/41] Type the live route handlers with the WebSocket event
+Subject: [PATCH 21/51] Type the live route handlers with the WebSocket event
  contract
 
 ---
@@ -119,5 +119,5 @@ index 398eb9090..7fd820067 100644
        if (data instanceof Uint8Array) {
          session.sendAudio({ pcm: data, sampleRate: LIVE_SAMPLE_RATE });
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

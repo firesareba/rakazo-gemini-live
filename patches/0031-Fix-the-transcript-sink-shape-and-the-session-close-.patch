@@ -1,7 +1,7 @@
 From 7a766f8e0e50e084bd45b272213b1fd462a6fe72 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:48:12 -0800
-Subject: [PATCH 31/41] Fix the transcript sink shape and the session close
+Subject: [PATCH 31/51] Fix the transcript sink shape and the session close
  path
 
 ---
@@ -114,5 +114,5 @@ index 28532a560..499f26997 100644
          return { opening: answered.opening, reason: answered.reason, live: started.ok };
        }),
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

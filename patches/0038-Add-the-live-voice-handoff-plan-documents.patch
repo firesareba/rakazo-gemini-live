@@ -1,7 +1,7 @@
 From beb53c00f58fafa0ab1922276fca9da8c911feb9 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 17:22:22 -0800
-Subject: [PATCH 38/41] Add the live voice handoff plan documents
+Subject: [PATCH 38/51] Add the live voice handoff plan documents
 
 Five markdowns covering the architecture, the mobile native plan with its
 known gaps, the testing split between simulator and device, the operations
@@ -635,5 +635,5 @@ index 000000000..69b06533a
 +- Depscans + the repo's `pnpm checks` + a manual diff review of every touched file before PR
 \ No newline at end of file
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

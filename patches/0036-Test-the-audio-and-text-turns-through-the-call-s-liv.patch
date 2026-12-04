@@ -1,7 +1,7 @@
 From 12bf6ca8f8ff87bcd678fa04890252991f359b5b Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:04:13 -0800
-Subject: [PATCH 36/41] Test the audio and text turns through the call's live
+Subject: [PATCH 36/51] Test the audio and text turns through the call's live
  session
 
 ---
@@ -61,5 +61,5 @@ index 8f98e9a27..fe76c0690 100644
    it("closes the session so a later answer opens a fresh one", async () => {
      const session = stubSession([]);
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 

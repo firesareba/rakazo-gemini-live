@@ -1,7 +1,7 @@
 From ac6762f09fb6daae9dbfa1e3ac823528ec53e82e Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:28:43 -0800
-Subject: [PATCH 16/41] List every live model the Live API still serves, minus
+Subject: [PATCH 16/51] List every live model the Live API still serves, minus
  translate and transcribe
 
 Google's deprecations page shows the 3.1 Flash Live and 2.5 native audio
@@ -39,5 +39,5 @@ index 571e73991..2d36f1955 100644
  const LIVE_VOICES: VoiceInfo[] = [
    { id: "Aoede", label: "Aoede" },
 -- 
-2.39.5 (Apple Git-154)
+2.54.0 (Apple Git-157)
 
