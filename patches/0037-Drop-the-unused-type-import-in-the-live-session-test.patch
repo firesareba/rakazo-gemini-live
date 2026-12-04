@@ -1,0 +1,22 @@
+From 68a09985c78c363cc4fccdef0164c58ca05cba3c Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:05:55 -0800
+Subject: [PATCH 37/37] Drop the unused type import in the live session tests
+
+---
+ apps/api/src/calls/live-session.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/api/src/calls/live-session.test.ts b/apps/api/src/calls/live-session.test.ts
+index fe76c0690..6915678fc 100644
+--- a/apps/api/src/calls/live-session.test.ts
++++ b/apps/api/src/calls/live-session.test.ts
+@@ -1,4 +1,4 @@
+-import type { LiveVoiceEvent, LiveVoiceSession } from "@rakazo/adapter-kit";
++import type { LiveVoiceEvent } from "@rakazo/adapter-kit";
+ import * as adapters from "@rakazo/adapters";
+ import type { Actor } from "@rakazo/contracts";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,7 +1,7 @@
 From 7a766f8e0e50e084bd45b272213b1fd462a6fe72 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:48:12 -0800
-Subject: [PATCH 31/33] Fix the transcript sink shape and the session close
+Subject: [PATCH 31/37] Fix the transcript sink shape and the session close
  path
 
 ---

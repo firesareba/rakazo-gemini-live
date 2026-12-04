@@ -1,7 +1,7 @@
 From 1c674dd07901202bbe09b77e25307db15a6c03db Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 13:15:23 -0800
-Subject: [PATCH 13/33] Pass the HTTP escape through the integrations install
+Subject: [PATCH 13/37] Pass the HTTP escape through the integrations install
  and settings paths
 
 The Integrations MCP, API and GraphQL install forms and the MCP endpoint

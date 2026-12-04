@@ -1,7 +1,7 @@
 From 5f7c1ac27d7b07d28235563a7e1b0f615943aa6e Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:15:44 -0800
-Subject: [PATCH 23/33] Forward turn completion to the call screen and finish
+Subject: [PATCH 23/37] Forward turn completion to the call screen and finish
  the relay test stubs
 
 ---

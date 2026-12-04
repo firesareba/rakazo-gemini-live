@@ -1,0 +1,201 @@
+From f195b0fea6787227454578beaacf0b495ad69c01 Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:02:12 -0800
+Subject: [PATCH 34/37] Route turn-based call voice through the call's live
+ session
+
+The mobile call screen and every other turn-based client keep their existing
+wire calls: an audio turn to the transcribe route and a reply to the speak
+route. When the call has a live session, those legs run through the same
+session the streaming pipes use, so the live model hears the user and speaks
+the reply on every surface with no client change. The speak route wraps the
+session's audio as a playable clip, like any provider returns.
+---
+ apps/api/src/calls/live-session.ts | 85 ++++++++++++++++++++++++++++++
+ apps/api/src/calls/voice.ts        | 26 +++++++++
+ packages/adapters/src/index.ts     |  1 +
+ 3 files changed, 112 insertions(+)
+
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index fd688f013..ecf4d1a65 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -79,6 +79,8 @@ export type LivePipeFrame =
+   | { kind: "audio"; pcm: Uint8Array }
+   | { kind: "inputTranscript"; text: string }
+   | { kind: "outputTranscript"; text: string }
++  | { kind: "turnComplete" }
++  | { kind: "interrupted" }
+   | { kind: "closing" };
+ 
+ interface LiveCallSession {
+@@ -211,6 +213,83 @@ export function liveSessionFor(callId: string): LiveVoiceSession | undefined {
+   return entry && !entry.closed ? entry.session : undefined;
+ }
+ 
++/** One spoken turn through the call's session: audio or text in, the spoken reply back. */
++export interface LiveTurnResult {
++  /** What the user said, when the turn was audio; undefined for a text turn. */
++  text?: string;
++  audio: Uint8Array[];
++}
++
++/**
++ * Runs one turn through a call's live session and collects its reply. Turn-based clients
++ * (the mobile call screen, any client holding a call without a streaming pipe) use it to
++ * reach the same session the streaming pipes use, so the model hears and speaks every turn
++ * no matter which surface is on the call.
++ */
++export async function runLiveTurn(
++  callId: string,
++  input: { audio?: Uint8Array; sampleRate?: number; text?: string },
++  signal?: AbortSignal,
++): Promise<LiveTurnResult | undefined> {
++  const entry = sessions.get(callId);
++  if (!entry || entry.closed) return undefined;
++  const { session } = entry;
++  return new Promise<LiveTurnResult>((resolve, reject) => {
++    const audio: Uint8Array[] = [];
++    let text: string | undefined;
++    let settled = false;
++    const attached = attachLivePipe(callId, (frame) => {
++      if (settled) return;
++      switch (frame.kind) {
++        case "audio":
++          audio.push(frame.pcm);
++          break;
++        case "inputTranscript":
++          text = frame.text;
++          break;
++        case "interrupted":
++        case "turnComplete":
++          finish();
++          break;
++        case "closing":
++        case "closed":
++          void frame;
++          finish();
++          break;
++        default:
++          break;
++      }
++    });
++    if (!attached) {
++      resolve({ audio });
++      return;
++    }
++    const onAbort = () => finish();
++    signal?.addEventListener("abort", onAbort, { once: true });
++    function finish() {
++      if (settled) return;
++      settled = true;
++      signal?.removeEventListener("abort", onAbort);
++      attached.detached();
++      resolve({ text, audio });
++    }
++    try {
++      if (input.audio) {
++        session.sendAudio({
++          pcm: input.audio,
++          sampleRate: (input.sampleRate ?? 16000) as 16000,
++        });
++        session.endTurn();
++      } else if (input.text) {
++        session.sendText(input.text);
++      }
++    } catch (error) {
++      attached.detached();
++      reject(error);
++    }
++  });
++}
++
+ /**
+  * The single consumer of the session's events: persists the transcript turns and fans spoken
+  * audio to the attached pipes. One pump per session, so the provider never sees two readers.
+@@ -239,6 +318,12 @@ async function pump(entry: LiveCallSession): Promise<void> {
+         case "closing":
+           for (const pipe of [...entry.pipes]) pipe({ kind: "closing" });
+           break;
++        case "turnComplete":
++          for (const pipe of [...entry.pipes]) pipe({ kind: "turnComplete" });
++          break;
++        case "interrupted":
++          for (const pipe of [...entry.pipes]) pipe({ kind: "interrupted" });
++          break;
+         case "closed":
+           closeLiveForCall(entry.callId);
+           break;
+diff --git a/apps/api/src/calls/voice.ts b/apps/api/src/calls/voice.ts
+index caef0b807..2e03d7a03 100644
+--- a/apps/api/src/calls/voice.ts
++++ b/apps/api/src/calls/voice.ts
+@@ -12,6 +12,7 @@ import {
+   NoVoiceConfigured,
+   OPENAI_COMPATIBLE_VOICE_PROVIDER_ID,
+   openAiCompatibleVoiceServer,
++  pcmToWav,
+   resolveVoiceKey,
+   serializeOpenAiCompatibleVoiceSecret,
+   VoiceProviderUnavailableError,
+@@ -46,6 +47,7 @@ import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+ import { readBoundedBody } from "../http/http-body.js";
+ import { crossSiteCookieRequest } from "../http/rpc-route.js";
+ import type { DeploymentVoice } from "../voice/deployment-config.js";
++import { liveSessionFor, runLiveTurn } from "./live-session.js";
+ import { hasDeploymentVoiceConsent } from "../voice/deployment-consent.js";
+ import { voiceHttpError } from "../voice/http-errors.js";
+ import { TRANSCRIBE, withSpeechCost } from "../voice/operator-cost.js";
+@@ -757,6 +759,19 @@ export async function synthesizeVoice(
+   },
+ ) {
+   input.signal?.throwIfAborted();
++  // A call with a live session speaks through it: one session per call, whatever surface
++  // is holding it, so a turn-based call client gets the live model's voice like the rest.
++  const live = input.callId ? liveSessionFor(input.callId) : undefined;
++  if (live) {
++    const turn = await runLiveTurn(input.callId!, { text: input.text }, input.signal);
++    if (turn) {
++      const pcm = turn.audio.length ? Buffer.concat(turn.audio) : Buffer.alloc(0);
++      return {
++        bytes: new Uint8Array(pcmToWav(pcm, { sampleRate: 24000, channels: 1 })),
++        mimeType: "audio/wav" as const,
++      };
++    }
++  }
+   const target = await resolveVoiceTarget(deps, actor, input);
+   const text = input.text.trim();
+   if (!text) throw new ORPCError("BAD_REQUEST", { message: "Nothing to speak." });
+@@ -793,6 +808,17 @@ export async function transcribeVoice(
+   },
+ ) {
+   input.signal?.throwIfAborted();
++  // The call's live session transcribes the user's turn itself, on the same session the
++  // reply is spoken from; the client keeps its existing shape.
++  const live = input.callId ? liveSessionFor(input.callId) : undefined;
++  if (live) {
++    const turn = await runLiveTurn(
++      input.callId!,
++      { audio: input.audio, sampleRate: 16000 },
++      input.signal,
++    );
++    if (turn?.text !== undefined) return { text: turn.text };
++  }
+   const loaded = await loadDefaultVoiceCredential(
+     deps,
+     actor,
+diff --git a/packages/adapters/src/index.ts b/packages/adapters/src/index.ts
+index 716709926..1180989ed 100644
+--- a/packages/adapters/src/index.ts
++++ b/packages/adapters/src/index.ts
+@@ -363,6 +363,7 @@ export { isLazyCatalogControlRoute } from "./tools/lazy-tool-catalog.js";
+ export * from "./tools/schedule-tools.js";
+ export * from "./tools/skill-tools.js";
+ export * from "./voice/voice-factory.js";
++export { parsePcmContentType, pcmToWav } from "./voice/pcm-wav.js";
+ export { VoiceProviderRefusedError, VoiceProviderUnavailableError } from "./voice/voice-http.js";
+ export * from "./voice/voice-model-connection.js";
+ export * from "./voice/voice-providers.js";
+-- 
+2.39.5 (Apple Git-154)
+

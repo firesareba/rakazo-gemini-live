@@ -1,0 +1,43 @@
+From 57c12a05fd1c3d4c9aa54ea0361059184e3f293f Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:03:21 -0800
+Subject: [PATCH 35/37] Narrow the attach handle in the live turn helper
+
+---
+ apps/api/src/calls/live-session.ts | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/apps/api/src/calls/live-session.ts b/apps/api/src/calls/live-session.ts
+index ecf4d1a65..d9f49a714 100644
+--- a/apps/api/src/calls/live-session.ts
++++ b/apps/api/src/calls/live-session.ts
+@@ -252,8 +252,6 @@ export async function runLiveTurn(
+           finish();
+           break;
+         case "closing":
+-        case "closed":
+-          void frame;
+           finish();
+           break;
+         default:
+@@ -267,7 +265,7 @@ export async function runLiveTurn(
+     const onAbort = () => finish();
+     signal?.addEventListener("abort", onAbort, { once: true });
+     function finish() {
+-      if (settled) return;
++      if (settled || !attached) return;
+       settled = true;
+       signal?.removeEventListener("abort", onAbort);
+       attached.detached();
+@@ -284,7 +282,7 @@ export async function runLiveTurn(
+         session.sendText(input.text);
+       }
+     } catch (error) {
+-      attached.detached();
++      attached?.detached();
+       reject(error);
+     }
+   });
+-- 
+2.39.5 (Apple Git-154)
+

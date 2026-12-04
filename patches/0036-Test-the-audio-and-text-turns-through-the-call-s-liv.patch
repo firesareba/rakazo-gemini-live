@@ -1,0 +1,65 @@
+From 12bf6ca8f8ff87bcd678fa04890252991f359b5b Mon Sep 17 00:00:00 2001
+From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:04:13 -0800
+Subject: [PATCH 36/37] Test the audio and text turns through the call's live
+ session
+
+---
+ apps/api/src/calls/live-session.test.ts | 34 +++++++++++++++++++++++++
+ 1 file changed, 34 insertions(+)
+
+diff --git a/apps/api/src/calls/live-session.test.ts b/apps/api/src/calls/live-session.test.ts
+index 8f98e9a27..fe76c0690 100644
+--- a/apps/api/src/calls/live-session.test.ts
++++ b/apps/api/src/calls/live-session.test.ts
+@@ -8,6 +8,7 @@ import {
+   liveSessionFor,
+   liveTranscriptSink,
+   openLiveForCall,
++  runLiveTurn,
+ } from "./live-session.js";
+ import type { VoiceDeps } from "./voice.js";
+ 
+@@ -199,6 +200,39 @@ describe("attachLivePipe", () => {
+   });
+ });
+ 
++describe("runLiveTurn", () => {
++  it("sends an audio turn and collects the spoken reply", async () => {
++    const driver = scriptedSession();
++    liveProvider(vi.fn().mockResolvedValue(driver.session));
++    await openLiveForCall(deps(), actor, { callId: "call-9" });
++    const turn = runLiveTurn("call-9", { audio: new Uint8Array([1, 2]) });
++    await vi.waitFor(() => expect(driver.session.frames.length).toBe(1));
++    expect(driver.session.frames[0]).toEqual({ pcm: new Uint8Array([1, 2]), sampleRate: 16000 });
++    driver.emit({ kind: "inputTranscript", text: "the user said this" });
++    driver.emit({ kind: "audio", pcm: new Uint8Array([9, 9]), sampleRate: 24000 });
++    driver.emit({ kind: "turnComplete" });
++    await expect(turn).resolves.toEqual({
++      text: "the user said this",
++      audio: [new Uint8Array([9, 9])],
++    });
++  });
++
++  it("sends a text turn for a spoken reply", async () => {
++    const driver = scriptedSession();
++    liveProvider(vi.fn().mockResolvedValue(driver.session));
++    await openLiveForCall(deps(), actor, { callId: "call-10" });
++    const turn = runLiveTurn("call-10", { text: "Hello there." });
++    await vi.waitFor(() => expect(driver.session.texts).toEqual(["Hello there."]));
++    driver.emit({ kind: "audio", pcm: new Uint8Array([7, 7]), sampleRate: 24000 });
++    driver.emit({ kind: "turnComplete" });
++    await expect(turn).resolves.toEqual({ audio: [new Uint8Array([7, 7])] });
++  });
++
++  it("returns undefined when the call has no live session", async () => {
++    await expect(runLiveTurn("no-call", { text: "hi" })).resolves.toBeUndefined();
++  });
++});
++
+ describe("closeLiveForCall", () => {
+   it("closes the session so a later answer opens a fresh one", async () => {
+     const session = stubSession([]);
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,7 +1,7 @@
 From ba868ab7a15404bba803543734953e31c8b19c4a Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:19:38 -0800
-Subject: [PATCH 11/33] Default the audio mime type when parsing the live
+Subject: [PATCH 11/37] Default the audio mime type when parsing the live
  sample rate
 
 ---

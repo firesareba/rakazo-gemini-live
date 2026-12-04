@@ -1,7 +1,7 @@
 From 45d51440982db3008eff4fdb20bac16c6864ca73 Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:26:09 -0800
-Subject: [PATCH 25/33] Add the live call screen and a composer trigger for it
+Subject: [PATCH 25/37] Add the live call screen and a composer trigger for it
 
 The screen streams microphone audio to the voice session and plays spoken
 audio back with barge-in and both transcripts, while the composer gains a

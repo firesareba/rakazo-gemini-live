@@ -1,7 +1,7 @@
 From fd3756e7ebde5b3e04f1785dfba1ed1021ea61ef Mon Sep 17 00:00:00 2001
 From: Simha Saraswati <101755187+firesareba@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 15:10:42 -0800
-Subject: [PATCH 20/33] Pass the adapter context to the live session open call
+Subject: [PATCH 20/37] Pass the adapter context to the live session open call
 
 ---
  apps/api/src/calls/voice-live.ts | 19 +++++++++++--------
